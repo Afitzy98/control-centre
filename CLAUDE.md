@@ -30,6 +30,8 @@ To ship a change, run `scripts/service.sh deploy`. It runs typecheck and build, 
 
 ## Commits and releases
 
+You may commit, push to `main`, open issues and PRs, and merge them without asking. Never force-push or rewrite `main`'s history.
+
 Use Conventional Commits (`feat:`, `fix:`, `chore:`, `docs:`, `refactor:`, `ci:`; `!` for breaking changes). A commit-msg hook runs commitlint and rejects anything else. Each push to `main` runs semantic-release in GitHub Actions, which tags `vX.Y.Z` for `feat`/`fix` commits. The updater LaunchAgent on this Mac (`scripts/service.sh update`, every 5 minutes) deploys new tags, so after pushing a release-worthy commit you don't need to deploy by hand. Leave `main` clean when you finish: the updater waits while there are uncommitted changes.
 
 ## Conventions
