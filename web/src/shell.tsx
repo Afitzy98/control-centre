@@ -1,7 +1,7 @@
-import { ArrowLeft, ChevronLeft, LoaderCircle, Menu, PanelLeftClose, PanelLeftOpen, Plus, SquarePen, X } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, Menu, PanelLeftClose, PanelLeftOpen, Plus, SquarePen, X } from 'lucide-react';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { usePolled } from './api';
-import { ProjectIcon } from './components';
+import { ProjectIcon, Spinner } from './components';
 import { Brand, Logo } from './Logo';
 import type { Project, Run } from './types';
 import { UsageMeters } from './Usage';
@@ -192,7 +192,7 @@ function ProjectRow({ project, active, activeChatId }: { project: Project; activ
           {project.live === 'waiting' && <span className="side-badge" aria-label="Needs you" />}
         </span>
         <span className="side-label">{project.name}</span>
-        {project.live === 'running' && <LoaderCircle size={15} className="side-spin spin" aria-label="Working" />}
+        {project.live === 'running' && <Spinner size={15} className="side-spin" label="Working" />}
       </a>
       {chats.length > 0 && (
         <div className="side-chats">
@@ -204,7 +204,7 @@ function ProjectRow({ project, active, activeChatId }: { project: Project; activ
               aria-current={c.id === activeChatId ? 'page' : undefined}
             >
               <span className="one-line">{c.title}</span>
-              {c.status === 'running' && <LoaderCircle size={13} className="side-spin spin" aria-label="Working" />}
+              {c.status === 'running' && <Spinner size={13} className="side-spin" label="Working" />}
               {c.status === 'waiting' && <span className="side-dot" aria-label="Needs you" />}
             </a>
           ))}

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, usePolled } from '../api';
-import { ProjectIcon, SelectPill, Skeleton } from '../components';
+import { Dots, ProjectIcon, SelectPill, Skeleton } from '../components';
 import { Composer } from '../Composer';
 import { modelName, useModels } from '../models';
 import { Crumb, TopBar, useShell } from '../shell';
@@ -144,7 +144,7 @@ export function ChatPage({ id }: { id: string }) {
             <section className="turn" key={run.runId}>
               {prompt && <p className="bubble">{prompt}</p>}
               {run.blocks.map((block) => (
-                <BlockView key={block.key} block={block} base={base} live={live} />
+                <BlockView key={block.key} block={block} base={base} live={live} chatId={id} />
               ))}
               {cutOff && <p className="turn-note">{STATUS_LABEL[status!]}</p>}
             </section>
@@ -156,11 +156,7 @@ export function ChatPage({ id }: { id: string }) {
               'Waiting for you'
             ) : (
               <>
-                <span className="dots" aria-hidden>
-                  <i />
-                  <i />
-                  <i />
-                </span>
+                <Dots />
                 Working…
               </>
             )}
@@ -168,24 +164,23 @@ export function ChatPage({ id }: { id: string }) {
         )}
       </div>
 
-      <div className="dock">
-        {pending ? (
-          <ApprovalSheet runId={last.runId} approval={pending} base={base} pendingCount={last.pendingApprovals.length} />
-        ) : chat && lastRun ? (
+      <div className={`dock ${pending ? 'with-approval' : ''}`}>
+        {pending && <ApprovalSheet runId={last.runId} approval={pending} base={base} pendingCount={last.pendingApprovals.length} />}
+        {chat && lastRun && (
           <Composer
-            key={lastRun.id}
             profile={lastRun.profile}
             model={lastRun.model}
             effort={lastRun.effort}
-            placeholder="Reply, or ask for something else"
+            placeholder={pending ? 'Add a message, then allow or deny' : active ? 'Message the agent' : 'Reply, or ask for something else'}
             working={active}
             onStop={() => api(`/runs/${last.runId}/stop`, { method: 'POST' })}
             onSend={async ({ prompt, profile, model, effort }) => {
-              await api<Run>('/runs', { body: { projectId: chat.project_id, chatId: id, prompt, profile, model, effort } });
+              // Joins the running agent at its next step, or starts the chat's next run.
+              await api(`/chats/${id}/messages`, { body: { text: prompt, profile, model, effort } });
               follow();
             }}
           />
-        ) : null}
+        )}
       </div>
     </div>
   );

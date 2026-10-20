@@ -1,13 +1,14 @@
-import { query, type Options, type SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import { query, type Options, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 
 /** The subset of the SDK's Query object the run manager relies on. */
 export interface AgentQuery extends AsyncIterable<SDKMessage> {
   interrupt(): Promise<unknown>;
 }
 
-export type StartAgent = (prompt: string, options: Options) => AgentQuery;
+/** Runs take their prompt as a stream, so messages sent while the agent works can join the run. */
+export type StartAgent = (input: AsyncIterable<SDKUserMessage>, options: Options) => AgentQuery;
 
-const realAgent: StartAgent = (prompt, options) => query({ prompt, options });
+const realAgent: StartAgent = (input, options) => query({ prompt: input, options });
 
 /**
  * FAKE_AGENT=1 swaps in a scripted agent that spends no tokens — useful when

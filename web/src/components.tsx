@@ -17,11 +17,46 @@ export function Monogram({ name, size = 40 }: { name: string; size?: number }) {
   );
 }
 
+/**
+ * Puts an element's endless CSS animations, and its children's, on one shared clock: started at
+ * the document's time zero. Two spinners then turn in step however far apart they mounted.
+ * Use as a ref callback.
+ */
+export function syncAnimations(el: Element | null): void {
+  if (!el || typeof el.getAnimations !== 'function') return;
+  for (const animation of el.getAnimations({ subtree: true })) {
+    if (animation.effect?.getTiming().iterations === Infinity) animation.startTime = 0;
+  }
+}
+
+export function Spinner({ size = 20, className = '', label }: { size?: number; className?: string; label?: string }) {
+  return (
+    <LoaderCircle
+      ref={syncAnimations}
+      size={size}
+      className={`spin ${className}`}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
+    />
+  );
+}
+
+/** The bouncing dots beside "Working…". */
+export function Dots() {
+  return (
+    <span className="dots" ref={syncAnimations} aria-hidden>
+      <i />
+      <i />
+      <i />
+    </span>
+  );
+}
+
 export function StatusIcon({ status, size = 20 }: { status: RunStatus; size?: number }) {
   const label = STATUS_LABEL[status];
   switch (status) {
     case 'running':
-      return <LoaderCircle className="st st-running spin" size={size} aria-label={label} />;
+      return <Spinner className="st st-running" size={size} label={label} />;
     case 'waiting':
       return <span className="pill-waiting">Needs you</span>;
     case 'done':
@@ -166,7 +201,7 @@ export function Chevron() {
 
 export function Skeleton({ rows = 3 }: { rows?: number }) {
   return (
-    <div className="group-body" aria-busy="true">
+    <div className="group-body" aria-busy="true" ref={syncAnimations}>
       {Array.from({ length: rows }, (_, i) => (
         <div className="cell" key={i}>
           <span className="sk sk-avatar" />

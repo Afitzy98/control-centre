@@ -1,6 +1,6 @@
 import { ArrowUp, Mic, ShieldCheck, Square } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { SelectPill } from './components';
+import { SelectPill, syncAnimations } from './components';
 import type { Effort } from './models';
 import { ModelPicker } from './ModelPicker';
 import type { Profile } from './types';
@@ -107,6 +107,9 @@ export function Composer({
   const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
   const dictation = useDictation(prompt, setPrompt);
+  const micRef = useRef<HTMLButtonElement>(null);
+  // The listening pulse keeps the same beat as every other animation on the page.
+  useEffect(() => syncAnimations(micRef.current), [dictation.listening]);
 
   useEffect(() => {
     if (autoFocus && window.matchMedia('(pointer: fine)').matches) ref.current?.focus();
@@ -126,7 +129,7 @@ export function Composer({
 
   async function submit(e?: FormEvent) {
     e?.preventDefault();
-    if (!prompt.trim() || busy || working) return;
+    if (!prompt.trim() || busy) return;
     dictation.stop();
     setBusy(true);
     setError(null);
@@ -152,15 +155,14 @@ export function Composer({
   }
 
   const message = error ?? dictation.error;
+  const keys = keyboard ? '. Enter to send, Shift+Enter for a new line' : '';
   const hint = dictation.listening
     ? 'Listening…'
     : stopping
       ? 'Stopping…'
       : working
-        ? 'The agent is working…'
-        : keyboard
-          ? `${placeholder}. Enter to send, Shift+Enter for a new line`
-          : placeholder;
+        ? placeholder
+        : `${placeholder}${keys}`;
 
   // Cmd or Ctrl+Enter sends anywhere; plain Enter only with a physical keyboard. Never while an
   // input method is still composing, or a Japanese or Chinese word would go half-typed.
@@ -198,6 +200,7 @@ export function Composer({
         {dictation.supported && (
           <button
             type="button"
+            ref={micRef}
             className={`mic ${dictation.listening ? 'listening' : ''}`}
             onClick={dictation.listening ? dictation.stop : dictation.start}
             aria-label={dictation.listening ? 'Stop dictation' : 'Start dictation'}
@@ -206,15 +209,14 @@ export function Composer({
             <Mic size={20} strokeWidth={2.2} />
           </button>
         )}
-        {working ? (
+        {working && (
           <button type="button" className="send stop" onClick={stop} disabled={stopping || !onStop} aria-label="Stop the agent" title="Stop the agent">
             <Square size={14} fill="currentColor" strokeWidth={0} />
           </button>
-        ) : (
-          <button className="send" disabled={!prompt.trim() || busy} aria-label="Send">
-            <ArrowUp size={20} strokeWidth={2.4} />
-          </button>
         )}
+        <button className="send" disabled={!prompt.trim() || busy} aria-label={working ? 'Send to the agent' : 'Send'}>
+          <ArrowUp size={20} strokeWidth={2.4} />
+        </button>
       </div>
       <div className="composer-options">
         <SelectPill

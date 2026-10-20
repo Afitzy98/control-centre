@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { EffortLevel, Options, PermissionResult, PermissionUpdate, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { EffortLevel, HookCallbackMatcher, Options, PermissionResult, PermissionUpdate, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentQuery, StartAgent } from './agent.js';
 import { config } from './config.js';
 import { db } from './db.js';
@@ -58,11 +58,62 @@ interface PendingApproval {
   resolve: (decision: { decision: ApprovalDecision; message?: string }) => void;
 }
 
+/** Options a message sent mid-run carries, used if it ends up starting a follow-up run. */
+export interface MessageOptions {
+  profile?: Profile;
+  model?: string | null;
+  effort?: EffortLevel | null;
+}
+
+/** A message sent while the agent works, held here (so it can still be cancelled) until a turn boundary. */
+interface QueuedMessage {
+  /** The rowid of its user_message event: how the UI and the API refer to it. */
+  eventId: number;
+  uuid: string;
+  text: string;
+  opts: MessageOptions;
+}
+
+/**
+ * A run's prompt stream. The SDK pulls from it for the whole run; it ends when closed, which
+ * lets the query finish. Messages are pushed only when they should reach the agent.
+ */
+class InputStream implements AsyncIterable<SDKUserMessage> {
+  private ready: SDKUserMessage[] = [];
+  private wake?: () => void;
+  closed = false;
+
+  push(uuid: string, text: string): void {
+    this.ready.push({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, uuid: uuid as SDKUserMessage['uuid'] });
+    this.wake?.();
+  }
+
+  close(): void {
+    this.closed = true;
+    this.wake?.();
+  }
+
+  async *[Symbol.asyncIterator](): AsyncGenerator<SDKUserMessage> {
+    for (;;) {
+      while (this.ready.length) yield this.ready.shift()!;
+      if (this.closed) return;
+      await new Promise<void>((resolve) => (this.wake = resolve));
+      this.wake = undefined;
+    }
+  }
+}
+
 interface ActiveRun {
   id: string;
   chatId: string;
   seq: number;
+  project: Project;
   query?: AgentQuery;
+  input: InputStream;
+  /** Sent mid-run, waiting for the next turn boundary. */
+  queued: QueuedMessage[];
+  /** Sent after the input closed (the run is finishing): each starts or joins the next run. */
+  late: QueuedMessage[];
   abort: AbortController;
   stopping: boolean;
   listeners: Set<(event: RunEvent) => void>;
@@ -277,6 +328,10 @@ export class RunManager {
       id: run.id,
       chatId: run.chat_id,
       seq: 0,
+      project,
+      input: new InputStream(),
+      queued: [],
+      late: [],
       abort: new AbortController(),
       stopping: false,
       listeners: new Set(),
@@ -286,6 +341,48 @@ export class RunManager {
 
     void this.execute(active, project, run);
     return run;
+  }
+
+  /**
+   * A message for a chat. With a run going it joins that run: the agent sees it at its next turn
+   * boundary, as in Claude Code. With none, or if the run ends first, it starts the next run.
+   */
+  postMessage(project: Project, chatId: string, text: string, opts: MessageOptions = {}): { run?: Run; eventId?: number } {
+    const trimmed = text.trim();
+    if (!trimmed) throw new ValidationError('Message is empty');
+    const active = [...this.active.values()].find((r) => r.chatId === chatId);
+    if (!active) return { run: this.start(project, trimmed, { chatId, ...opts }) };
+
+    const uuid = randomUUID();
+    const eventId = this.emit(active, 'user_message', { uuid, text: trimmed, queued: true });
+    const message: QueuedMessage = { eventId, uuid, text: trimmed, opts };
+    if (active.input.closed) active.late.push(message);
+    else active.queued.push(message);
+    return { eventId };
+  }
+
+  /** Cancels a message that hasn't reached the agent yet. False once it has, or if there's no such message. */
+  cancelMessage(chatId: string, eventId: number): boolean {
+    for (const run of this.active.values()) {
+      if (run.chatId !== chatId) continue;
+      for (const list of [run.queued, run.late]) {
+        const i = list.findIndex((m) => m.eventId === eventId);
+        if (i === -1) continue;
+        list.splice(i, 1);
+        this.emit(run, 'user_message_cancelled', { eventId });
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Hands every queued message to the agent: called at turn boundaries. */
+  private deliver(run: ActiveRun): void {
+    if (run.input.closed || run.stopping) return;
+    for (const message of run.queued.splice(0)) {
+      run.input.push(message.uuid, message.text);
+      this.emit(run, 'user_message_delivered', { eventId: message.eventId });
+    }
   }
 
   resolveApproval(runId: string, approvalId: string, decision: ApprovalDecision, message?: string): boolean {
@@ -311,7 +408,7 @@ export class RunManager {
 
   // ---------------------------------------------------------------------------
 
-  private emit(run: ActiveRun, type: string, data: Record<string, unknown>): void {
+  private emit(run: ActiveRun, type: string, data: Record<string, unknown>): number {
     const seq = ++run.seq;
     const at = Date.now();
     const { lastInsertRowid } = db
@@ -324,6 +421,7 @@ export class RunManager {
       const chatEvent: ChatEvent = { ...event, runId: run.id };
       for (const listener of chatListeners) listener(chatEvent);
     }
+    return event.id;
   }
 
   private setStatus(run: ActiveRun, status: RunStatus): void {
@@ -340,6 +438,9 @@ export class RunManager {
       env: { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: 'control-centre/0.1' },
       canUseTool: (toolName, input, { signal, suggestions }) =>
         this.requestApproval(active, toolName, input, signal, suggestions),
+      // A finished tool call is a turn boundary: Claude Code waits for these hooks before its next
+      // request, and folds in any message written to the input before they return.
+      hooks: { PostToolUse: [this.boundaryHook(active)], PostToolUseFailure: [this.boundaryHook(active)] },
     };
     if (run.model) options.model = run.model;
     if (run.effort) options.effort = run.effort;
@@ -370,6 +471,19 @@ export class RunManager {
         break;
     }
     return options;
+  }
+
+  private boundaryHook(active: ActiveRun): HookCallbackMatcher {
+    return {
+      hooks: [
+        async () => {
+          this.deliver(active);
+          // Let the SDK write the messages before this hook's answer, so they arrive first.
+          await new Promise((resolve) => setImmediate(resolve));
+          return {};
+        },
+      ],
+    };
   }
 
   private requestApproval(
@@ -476,6 +590,11 @@ export class RunManager {
           numTurns: m.num_turns,
         });
         run.status = isError ? 'error' : 'done';
+        // The turn is over. Anything queued starts the next turn of this run; otherwise the input
+        // closes and the run finishes. A message sent after this point becomes a follow-up run.
+        // While stopping, nothing new goes in: queued messages wait for the next run instead.
+        if (active.queued.length && !active.stopping) this.deliver(active);
+        else active.input.close();
         break;
       }
     }
@@ -491,7 +610,8 @@ export class RunManager {
     });
     let finalStatus: RunStatus = 'done';
     try {
-      active.query = this.startAgent(run.prompt, this.buildOptions(active, project, run));
+      active.input.push(randomUUID(), run.prompt);
+      active.query = this.startAgent(active.input, this.buildOptions(active, project, run));
       for await (const message of active.query) {
         this.handleMessage(active, run, message);
       }
@@ -506,11 +626,34 @@ export class RunManager {
         this.emit(active, 'error', { message });
       }
     } finally {
+      active.input.close();
       db.prepare('UPDATE runs SET status = ?, finished_at = ? WHERE id = ?').run(finalStatus, Date.now(), run.id);
       this.emit(active, 'status', { status: finalStatus });
-      this.emit(active, 'end', {});
       this.active.delete(run.id);
+      this.carryOver(active);
+      this.emit(active, 'end', {});
       active.listeners.clear();
+    }
+  }
+
+  /**
+   * Messages the run never handed to the agent (it ended first, was stopped, or they came in as
+   * it finished) start the chat's next run: the first as its prompt, the rest queued in it.
+   */
+  private carryOver(ended: ActiveRun): void {
+    const left = [...ended.queued.splice(0), ...ended.late.splice(0)];
+    if (!left.length) return;
+    try {
+      const [first, ...rest] = left;
+      const next = this.start(ended.project, first.text, { chatId: ended.chatId, ...first.opts });
+      this.emit(ended, 'user_message_moved', { eventId: first.eventId, runId: next.id });
+      for (const message of rest) {
+        this.postMessage(ended.project, ended.chatId, message.text, message.opts);
+        this.emit(ended, 'user_message_moved', { eventId: message.eventId, runId: next.id });
+      }
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      this.emit(ended, 'error', { message: `Your queued message couldn't start a new run: ${reason}` });
     }
   }
 }

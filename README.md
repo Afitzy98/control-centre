@@ -159,7 +159,7 @@ curl -X POST .../api/runs/<runId>/approvals/<approvalId> -H "Authorization: Bear
   -H 'Content-Type: application/json' -d '{"decision":"allow"}'
 ```
 
-Other endpoints: `GET /api/projects`, `POST /api/projects {path}`, `GET /api/projects/:id` (with its chats), `GET /api/chats/:id` (its runs), `GET /api/runs` (`?projectId=`, `?live=1`), `GET /api/runs/:id`, `POST /api/runs/:id/stop`, `GET /api/usage` (the subscription's session and weekly use, as the latest run reported it), `GET /api/models` (models and effort levels to offer), `GET /api/projects/:id/icon`. `POST /api/runs` also takes `effort` (`low`, `medium`, `high`, `xhigh` or `max`).
+Other endpoints: `GET /api/projects`, `POST /api/projects {path}`, `GET /api/projects/:id` (with its chats), `GET /api/chats/:id` (its runs), `GET /api/runs` (`?projectId=`, `?live=1`), `GET /api/runs/:id`, `POST /api/runs/:id/stop`, `GET /api/usage` (the subscription's session and weekly use, as the latest run reported it), `GET /api/models` (models and effort levels to offer), `GET /api/projects/:id/icon`. `POST /api/chats/:id/messages {text}` (joins the running agent at its next step, or starts the chat's next run), `DELETE /api/chats/:id/messages/:eventId` (cancels one still queued). `POST /api/runs` also takes `effort` (`low`, `medium`, `high`, `xhigh` or `max`).
 
 Project logos are found automatically (`branding/*logo*`, `public/favicon.svg`, `public/icon.svg`, `app/icon.svg`, `static/icon.svg`), or put one at `DATA_DIR/icons/<project-name>.svg`, or set a path in the project's settings.
 

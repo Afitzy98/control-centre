@@ -1,43 +1,46 @@
 /* Control centre: an app for supervising agents, on a phone or a desk.
-   A tinted dark base, violet accent with a violet-to-pink gradient for the brand, the
-   send button and what's active. Amber is reserved for "needs your approval". */
+   Terminal colours on a modern UI: a charcoal base with a faint green tint, phosphor green
+   for the brand, sending and what's active, cyan beside it, terminal red for failures.
+   Amber is reserved for "needs your approval": nothing else is yellow or amber. */
 
 :root {
-  --bg: #0b0a12;
-  --bg-side: rgba(16, 14, 26, 0.92);
-  --bg-blur: rgba(11, 10, 18, 0.8);
-  --surface: #15131f;
-  --surface-2: #1d1a2b;
-  --surface-3: #282439;
-  --line: rgba(170, 160, 230, 0.1);
-  --line-strong: rgba(170, 160, 230, 0.19);
-  --text: #f3f1fb;
-  --text-2: #b4afc9;
-  --text-3: #7f7998;
-  --accent: #9d8cff;
-  --accent-ink: #c6bcff;
-  --accent-soft: rgba(141, 120, 255, 0.16);
-  --grad: linear-gradient(135deg, #6f7bff 0%, #9d5cff 52%, #ff5fb4 100%);
-  --grad-soft: linear-gradient(135deg, rgba(111, 123, 255, 0.2), rgba(157, 92, 255, 0.17) 52%, rgba(255, 95, 180, 0.15));
-  --grad-line: rgba(157, 92, 255, 0.42);
-  --glow: 0 8px 24px -8px rgba(157, 92, 255, 0.65);
-  --bubble: linear-gradient(135deg, rgba(111, 123, 255, 0.2), rgba(157, 92, 255, 0.2));
-  --bubble-line: rgba(157, 120, 255, 0.32);
-  --on-accent: #ffffff;
+  --bg: #0b0e0d;
+  --bg-side: rgba(13, 17, 16, 0.94);
+  --bg-blur: rgba(11, 14, 13, 0.82);
+  --surface: #131817;
+  --surface-2: #1a201f;
+  --surface-3: #242c2a;
+  --line: rgba(160, 210, 190, 0.1);
+  --line-strong: rgba(160, 210, 190, 0.18);
+  --text: #e6eeea;
+  --text-2: #a6b2ad;
+  --text-3: #74817c;
+  --accent: #4ae290;
+  --accent-ink: #8ef0bc;
+  --accent-soft: rgba(74, 226, 144, 0.12);
+  --cyan: #45cbe0;
+  --grad: linear-gradient(135deg, #4ae290 0%, #3cc6d6 100%);
+  --grad-soft: linear-gradient(135deg, rgba(74, 226, 144, 0.13), rgba(69, 203, 224, 0.09));
+  --grad-line: rgba(74, 226, 144, 0.38);
+  --glow: 0 8px 22px -10px rgba(74, 226, 144, 0.55);
+  --ping: rgba(74, 226, 144, 0.5);
+  --bubble: rgba(74, 226, 144, 0.07);
+  --bubble-line: rgba(74, 226, 144, 0.24);
+  --on-accent: #04140b;
   --amber: #ffb53d;
   --amber-text: #ffc566;
   --amber-ink: #241a00;
   --amber-soft: rgba(255, 181, 61, 0.13);
-  --green: #3ee59b;
-  --green-soft: rgba(62, 229, 155, 0.14);
-  --red: #ff5f7e;
-  --red-soft: rgba(255, 95, 126, 0.13);
-  --del-bg: rgba(255, 95, 126, 0.16);
-  --ins-bg: rgba(62, 229, 155, 0.15);
-  --code-bg: #08070d;
-  --shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 10px 30px -12px rgba(0, 0, 0, 0.6);
-  --glow-1: rgba(124, 92, 255, 0.16);
-  --glow-2: rgba(255, 95, 180, 0.07);
+  --green: #4ae290;
+  --green-soft: rgba(74, 226, 144, 0.13);
+  --red: #ff5f56;
+  --red-soft: rgba(255, 95, 86, 0.12);
+  --del-bg: rgba(255, 95, 86, 0.15);
+  --ins-bg: rgba(74, 226, 144, 0.13);
+  --code-bg: #070908;
+  --shadow: 0 1px 0 rgba(255, 255, 255, 0.025) inset, 0 10px 30px -12px rgba(0, 0, 0, 0.65);
+  --glow-1: rgba(74, 226, 144, 0.06);
+  --glow-2: rgba(69, 203, 224, 0.045);
 
   --font-title: 'Bricolage Grotesque Variable', 'Geist Variable', system-ui, sans-serif;
   --font: 'Geist Variable', -apple-system, system-ui, sans-serif;
@@ -50,41 +53,45 @@
   color-scheme: dark;
 }
 
+/* Light: clean paper white with the same green and cyan, deepened to read on white. */
 @media (prefers-color-scheme: light) {
   :root {
-    --bg: #f6f5fb;
-    --bg-side: rgba(239, 237, 248, 0.94);
-    --bg-blur: rgba(246, 245, 251, 0.84);
+    --bg: #f7f8f6;
+    --bg-side: rgba(240, 243, 240, 0.95);
+    --bg-blur: rgba(247, 248, 246, 0.85);
     --surface: #ffffff;
-    --surface-2: #f0eef8;
-    --surface-3: #e3e0f0;
-    --line: rgba(50, 35, 120, 0.09);
-    --line-strong: rgba(50, 35, 120, 0.16);
-    --text: #16131f;
-    --text-2: #575270;
-    --text-3: #8a85a1;
-    --accent: #6a4ff0;
-    --accent-ink: #5637e6;
-    --accent-soft: rgba(106, 79, 240, 0.1);
-    --grad: linear-gradient(135deg, #5b6cff 0%, #8b4dff 52%, #f0459f 100%);
-    --grad-soft: linear-gradient(135deg, rgba(91, 108, 255, 0.11), rgba(139, 77, 255, 0.1) 52%, rgba(240, 69, 159, 0.09));
-    --grad-line: rgba(139, 77, 255, 0.3);
-    --glow: 0 8px 20px -8px rgba(139, 77, 255, 0.55);
-    --bubble: linear-gradient(135deg, rgba(91, 108, 255, 0.11), rgba(139, 77, 255, 0.12));
-    --bubble-line: rgba(139, 77, 255, 0.22);
+    --surface-2: #eff2ef;
+    --surface-3: #e1e6e2;
+    --line: rgba(20, 45, 32, 0.09);
+    --line-strong: rgba(20, 45, 32, 0.16);
+    --text: #111614;
+    --text-2: #4b5751;
+    --text-3: #7c8883;
+    --accent: #12a356;
+    --accent-ink: #0b7d40;
+    --accent-soft: rgba(18, 163, 86, 0.1);
+    --cyan: #0a93ad;
+    --grad: linear-gradient(135deg, #2fd27c 0%, #24b9cc 100%);
+    --grad-soft: linear-gradient(135deg, rgba(18, 163, 86, 0.08), rgba(10, 147, 173, 0.06));
+    --grad-line: rgba(18, 163, 86, 0.32);
+    --glow: 0 8px 20px -10px rgba(18, 163, 86, 0.5);
+    --ping: rgba(18, 163, 86, 0.45);
+    --bubble: rgba(18, 163, 86, 0.07);
+    --bubble-line: rgba(18, 163, 86, 0.22);
+    --on-accent: #03130a;
     --amber: #ffb02e;
     --amber-text: #9a5800;
     --amber-soft: rgba(255, 176, 46, 0.17);
-    --green: #0f9f5f;
-    --green-soft: rgba(15, 159, 95, 0.12);
-    --red: #e0284f;
-    --red-soft: rgba(224, 40, 79, 0.09);
-    --del-bg: rgba(224, 40, 79, 0.1);
-    --ins-bg: rgba(15, 159, 95, 0.12);
-    --code-bg: #f8f7fc;
-    --shadow: 0 1px 2px rgba(40, 30, 90, 0.04), 0 8px 24px -14px rgba(40, 30, 90, 0.22);
-    --glow-1: rgba(124, 92, 255, 0.1);
-    --glow-2: rgba(255, 95, 180, 0.06);
+    --green: #12a356;
+    --green-soft: rgba(18, 163, 86, 0.11);
+    --red: #d93a32;
+    --red-soft: rgba(217, 58, 50, 0.09);
+    --del-bg: rgba(217, 58, 50, 0.1);
+    --ins-bg: rgba(18, 163, 86, 0.11);
+    --code-bg: #f6f8f6;
+    --shadow: 0 1px 2px rgba(20, 40, 30, 0.04), 0 8px 24px -14px rgba(20, 40, 30, 0.2);
+    --glow-1: rgba(18, 163, 86, 0.06);
+    --glow-2: rgba(10, 147, 173, 0.05);
     color-scheme: light;
   }
 }
@@ -113,7 +120,7 @@ body {
 }
 
 ::selection {
-  background: rgba(157, 92, 255, 0.35);
+  background: rgba(74, 226, 144, 0.3);
 }
 
 h1,
@@ -729,10 +736,10 @@ pre {
 
 @keyframes ping {
   0% {
-    box-shadow: 0 0 0 0 rgba(157, 140, 255, 0.55);
+    box-shadow: 0 0 0 0 var(--ping);
   }
   100% {
-    box-shadow: 0 0 0 8px rgba(157, 140, 255, 0);
+    box-shadow: 0 0 0 8px transparent;
   }
 }
 
@@ -2670,6 +2677,126 @@ pre.out.failed {
 
   .btn-primary:hover {
     filter: brightness(1.08);
+  }
+}
+
+/* --- Messages sent while the agent works --------------------------------------------- */
+
+.sent {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.sent.queued .bubble,
+.sent.lost .bubble {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  border: 1px dashed var(--grad-line);
+  color: var(--text-2);
+}
+
+.sent-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px 10px;
+  max-width: 100%;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.sent-state {
+  color: var(--cyan);
+  font-weight: 600;
+}
+
+.sent.lost .sent-state {
+  color: var(--red);
+  font-weight: 500;
+}
+
+.sent-cancel {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font: 600 12px var(--mono);
+  cursor: pointer;
+}
+
+.sent-error {
+  font-size: 12.5px;
+}
+
+/* An approval takes the dock, with the composer still under it to explain instead. */
+.dock.with-approval {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dock.with-approval .approval {
+  max-height: 58dvh;
+}
+
+/* Stop and Send side by side while the agent works. */
+.composer-field .send.stop + .send {
+  margin-left: 4px;
+}
+
+/* --- Terminal touches: small labels and meta lines in Geist Mono --------------------- */
+
+.side-title,
+.group-head h2,
+.picker-title,
+.result-line,
+.cell-time,
+.meter-row,
+.meter-when,
+.meters-asof,
+.usage-chip,
+.facts-line span,
+.topbar-sub,
+.crumb,
+.page-meta,
+.sent-note,
+.side-count,
+.working,
+.cell-kicker {
+  font-family: var(--mono);
+}
+
+.side-title,
+.group-head h2,
+.picker-title {
+  letter-spacing: 0.05em;
+}
+
+.page-meta,
+.working {
+  font-size: 13px;
+}
+
+.result-line,
+.meter-row,
+.cell-time,
+.topbar-sub {
+  font-size: 12px;
+}
+
+.meter-when,
+.meters-asof {
+  font-size: 11px;
+}
+
+@media (pointer: coarse) {
+  .sent-cancel {
+    min-height: 44px;
   }
 }
 

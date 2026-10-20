@@ -1,5 +1,5 @@
 import { FolderPlus, FolderOpen, Plus, SquarePen } from 'lucide-react';
-import { Chevron, Empty, Group, PageTitle, ProjectIcon, Skeleton, StatusIcon } from '../components';
+import { Chevron, syncAnimations, Empty, Group, PageTitle, ProjectIcon, Skeleton, StatusIcon } from '../components';
 import { TopBar, useShell } from '../shell';
 import type { Project } from '../types';
 import { UsageMeters } from '../Usage';
@@ -37,7 +37,7 @@ export function Home() {
         title="Overview"
         meta={
           <span className="status-line">
-            {working.length > 0 && <span className="live-dot" aria-hidden />}
+            {working.length > 0 && <span className="live-dot" ref={syncAnimations} aria-hidden />}
             {subtitle}
           </span>
         }

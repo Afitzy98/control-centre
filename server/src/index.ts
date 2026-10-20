@@ -181,6 +181,33 @@ app.get('/api/chats/:id', (req, res) => {
   });
 });
 
+// A message for a chat: joins its running agent at the next turn boundary, or starts the next run.
+app.post('/api/chats/:id/messages', (req, res) => {
+  const chatRuns = runs.chatRuns(req.params.id);
+  if (!chatRuns.length) return void res.status(404).json({ error: 'Chat not found' });
+  const project = getProject(chatRuns[0].project_id);
+  if (!project) throw new ValidationError('Project not found');
+  const { text, profile, model, effort } = req.body ?? {};
+  if (profile !== undefined && !PROFILES.includes(profile)) throw new ValidationError('Unknown profile');
+  if (effort !== undefined && effort !== null && effort !== '' && !EFFORTS.includes(effort)) {
+    throw new ValidationError('Unknown effort level');
+  }
+  const result = runs.postMessage(project, req.params.id, String(text ?? ''), {
+    profile,
+    model: typeof model === 'string' ? model : undefined,
+    effort: effort === undefined ? undefined : effort || null,
+  });
+  res.status(201).json(result.run ? { run: result.run } : { queued: true, eventId: result.eventId });
+});
+
+// Withdraws a message the agent hasn't been handed yet.
+app.delete('/api/chats/:id/messages/:eventId', (req, res) => {
+  if (!runs.cancelMessage(req.params.id, Number(req.params.eventId))) {
+    return void res.status(409).json({ error: 'That message has already reached the agent' });
+  }
+  res.json({ ok: true });
+});
+
 app.post('/api/runs/:id/stop', async (req, res) => {
   res.json({ stopped: await runs.stop(req.params.id) });
 });

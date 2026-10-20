@@ -1,7 +1,7 @@
-import { Check, ChevronRight, CircleCheck, LoaderCircle, Plus, X } from 'lucide-react';
+import { Check, ChevronRight, CircleCheck, Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import { api } from './api';
-import { Markdown } from './components';
+import { Markdown, Spinner } from './components';
 import { EFFORT_LABEL, modelName, useModels, type Effort } from './models';
 import type { RunEvent } from './types';
 import { cost, describeTool, duration, shortPath } from './util';
@@ -24,7 +24,16 @@ export type Block =
   | { key: string; kind: 'text'; text: string }
   | { key: string; kind: 'tools'; tools: ToolItem[] }
   | { key: string; kind: 'result'; data: any }
-  | { key: string; kind: 'error'; message: string };
+  | { key: string; kind: 'error'; message: string }
+  | { key: string; kind: 'user'; message: UserMessage };
+
+/** A message sent while the agent worked, as its events tell it. */
+export interface UserMessage {
+  eventId: number;
+  text: string;
+  /** queued: waiting for a turn boundary; delivered: the agent has it; moved: it started the next run instead. */
+  state: 'queued' | 'delivered' | 'cancelled' | 'moved';
+}
 
 export interface Approval {
   approvalId: string;
@@ -39,6 +48,7 @@ export function buildTranscript(events: RunEvent[]) {
   const approvals = new Map<string, Approval>();
   const resolved = new Set<string>();
   let lastTool: ToolItem | undefined;
+  const messages = new Map<number, UserMessage>();
   let model: string | undefined;
   let effort: string | undefined;
 
@@ -79,6 +89,19 @@ export function buildTranscript(events: RunEvent[]) {
           byApproval.set(d.approvalId, lastTool);
         }
         break;
+      case 'user_message': {
+        const message: UserMessage = { eventId: e.id, text: d.text, state: 'queued' };
+        messages.set(e.id, message);
+        blocks.push({ key: `m${e.seq}`, kind: 'user', message });
+        break;
+      }
+      case 'user_message_delivered':
+      case 'user_message_cancelled':
+      case 'user_message_moved': {
+        const message = messages.get(d.eventId);
+        if (message) message.state = e.type === 'user_message_delivered' ? 'delivered' : e.type === 'user_message_cancelled' ? 'cancelled' : 'moved';
+        break;
+      }
       case 'approval_resolved': {
         resolved.add(d.approvalId);
         const item = byApproval.get(d.approvalId);
@@ -108,9 +131,11 @@ const DECISION_LABEL: Record<string, string> = {
 };
 
 /** `live`: the run is still going, so an unanswered step is in progress rather than cut off. */
-export function BlockView({ block, base, live = false }: { block: Block; base?: string; live?: boolean }) {
+export function BlockView({ block, base, live = false, chatId }: { block: Block; base?: string; live?: boolean; chatId?: string }) {
   const models = useModels();
   switch (block.kind) {
+    case 'user':
+      return <SentMessage message={block.message} live={live} chatId={chatId} />;
     case 'init':
       return null;
     case 'text':
@@ -150,6 +175,54 @@ export function BlockView({ block, base, live = false }: { block: Block; base?: 
         </div>
       );
   }
+}
+
+/**
+ * A message sent mid-run, where it was sent. Queued ones can be cancelled until the agent's next
+ * turn boundary; one that moved to the next run shows there as that run's prompt instead.
+ */
+function SentMessage({ message, live, chatId }: { message: UserMessage; live: boolean; chatId?: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (message.state === 'cancelled' || message.state === 'moved') return null;
+  // Still queued in a run that has ended without passing it on: a restart cut it off.
+  const lost = message.state === 'queued' && !live;
+  const queued = message.state === 'queued' && live;
+
+  async function cancel() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/chats/${chatId}/messages/${message.eventId}`, { method: 'DELETE' });
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className={`sent ${queued ? 'queued' : ''} ${lost ? 'lost' : ''}`}>
+      <p className="bubble">{message.text}</p>
+      {(queued || lost) && (
+        <p className="sent-note">
+          {queued ? (
+            <>
+              <span className="sent-state">Queued</span>
+              <span className="sent-hint">Sends after this step</span>
+              {chatId && (
+                <button type="button" className="sent-cancel" onClick={cancel} disabled={busy}>
+                  {busy ? 'Cancelling…' : 'Cancel'}
+                </button>
+              )}
+            </>
+          ) : (
+            <span className="sent-state">Not delivered: the run ended first. Send it again.</span>
+          )}
+        </p>
+      )}
+      {error && <p className="error-text sent-error">{error}</p>}
+    </div>
+  );
 }
 
 const COLLAPSE_AFTER = 4;
@@ -197,7 +270,7 @@ export function ToolRow({ tool, base, live }: { tool: ToolItem; base?: string; l
   const mark = {
     done: <Check size={14} strokeWidth={3} />,
     failed: <X size={14} strokeWidth={3} />,
-    now: <LoaderCircle size={15} strokeWidth={2.6} className="spin" />,
+    now: <Spinner size={15} />,
     waiting: <span className="step-dot" />,
     cut: <span className="step-ring" />,
   }[state];
