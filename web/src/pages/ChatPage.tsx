@@ -237,6 +237,8 @@ export function ChatPage({ id }: { id: string }) {
         {pending && <ApprovalSheet runId={last.runId} approval={pending} base={base} pendingCount={last.pendingApprovals.length} />}
         {chat && lastRun && (
           <Composer
+            key={id}
+            draftKey={`cc:draft:chat:${id}`}
             profile={lastRun.profile}
             model={lastRun.model}
             effort={lastRun.effort}
@@ -351,6 +353,8 @@ export function NewChatPage({ projectId }: { projectId: string }) {
       <div className="dock">
         {project && (
           <Composer
+            key={projectId}
+            draftKey={`cc:draft:new:${projectId}`}
             profile={project.profile}
             model={project.model}
             placeholder={project.general ? 'Ask anything' : 'Describe the task'}

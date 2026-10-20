@@ -104,7 +104,30 @@ function useDictation(text: string, setText: (text: string) => void) {
   return { supported: Boolean(SpeechRecognition), listening, error, start, stop, dismiss: () => setError(null) };
 }
 
+// Unsent text is kept in this browser per chat, so leaving a chat doesn't lose it. Storage can be
+// unavailable (private browsing), in which case drafts just aren't kept.
+function readDraft(key?: string): string {
+  if (!key) return '';
+  try {
+    return localStorage.getItem(key) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function writeDraft(key: string | undefined, text: string): void {
+  if (!key) return;
+  try {
+    if (text) localStorage.setItem(key, text);
+    else localStorage.removeItem(key);
+  } catch {
+    // not kept
+  }
+}
+
 interface Props {
+  /** Where unsent text is kept between visits, e.g. `cc:draft:chat:<id>`. */
+  draftKey?: string;
   profile: Profile;
   model: string | null;
   effort?: Effort | null;
@@ -122,6 +145,7 @@ interface Props {
 
 /** The message box for new chats and follow-ups: text, dictation, send or stop, then permissions, model and usage. */
 export function Composer({
+  draftKey,
   profile: initialProfile,
   model: initialModel,
   effort: initialEffort,
@@ -133,7 +157,7 @@ export function Composer({
   suggestions,
   onSend,
 }: Props) {
-  const [prompt, setPrompt] = useState('');
+  const [prompt, setPrompt] = useState(() => readDraft(draftKey));
   const [profile, setProfile] = useState<Profile>(initialProfile);
   const [model, setModel] = useState(initialModel ?? '');
   const [effort, setEffort] = useState<Effort | ''>(initialEffort ?? '');
@@ -156,6 +180,8 @@ export function Composer({
     if (!working) setStopping(false);
   }, [working]);
 
+  useEffect(() => writeDraft(draftKey, prompt), [draftKey, prompt]);
+
   // Grow with the text, up to a limit.
   useEffect(() => {
     const el = ref.current;
@@ -172,6 +198,7 @@ export function Composer({
     setError(null);
     try {
       await onSend({ prompt, profile, model, effort, fast });
+      writeDraft(draftKey, '');
       setPrompt('');
     } catch (err) {
       setError((err as Error).message);
