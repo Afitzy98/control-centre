@@ -73,6 +73,8 @@ interface Props {
   base?: string;
   /** The call came over from the new chat screen: say everything in the chat, from the start. */
   carried?: boolean;
+  /** Who you're talking to: the chat's title, or the project's name. */
+  title?: string;
   /** Sends what you said. Resolves once it's accepted. */
   onSend: (text: string) => Promise<void>;
   onEnd: () => void;
@@ -90,11 +92,12 @@ const PHASE_LABEL: Record<Phase, string> = {
 };
 
 /**
- * A voice call with the agent, in the dock where the composer was. It listens until you pause,
+ * A voice call with the agent, over the whole screen, like a phone call: no transcript, no tool
+ * calls, just who's talking and what's being said. It listens until you pause,
  * sends what you said, reads the reply aloud as it's written, then listens again. Tap the circle
  * to send now, or to cut the agent off and talk. Approvals can be answered with a yes or a no.
  */
-export function CallBar({ events, drafts, active, pending, base, carried = false, onSend, onEnd }: Props) {
+export function CallBar({ events, drafts, active, pending, base, carried = false, title, onSend, onEnd }: Props) {
   const [muted, setMuted] = useState(false);
   const [listening, setListening] = useState(false);
   // A carried call has just sent its first message: wait for the agent before listening.
@@ -418,18 +421,13 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
             ? 'thinking'
             : 'listening';
 
-  const lastTool = active ? [...events].reverse().find((e) => e.type === 'tool_use' || e.type === 'text' || e.type === 'user_message') : undefined;
-  const doing = lastTool?.type === 'tool_use' ? describeTool(String(lastTool.data.name), lastTool.data.input, base) : null;
-
   const caption =
     phase === 'listening' || phase === 'approval' || phase === 'sending'
       ? heard || (phase === 'approval' ? 'Say yes or no, or use the buttons.' : phase === 'sending' ? '' : 'Go ahead, I’m listening.')
       : phase === 'speaking'
         ? said
         : phase === 'thinking'
-          ? doing
-            ? `${doing.verb} ${doing.target.split('\n')[0]}`.trim()
-            : 'Thinking…'
+          ? 'Working on it…'
           : 'Your mic is off. Tap the circle to talk.';
 
   const hint =
@@ -447,14 +445,12 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
   const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
   return (
-    <section className={`call is-${phase}`} aria-label="Voice call">
-      {error && (
-        <div className="composer-note" role="alert">
-          <p>{error}</p>
-        </div>
-      )}
-      <div className="call-head">
-        <span className="call-phase">{PHASE_LABEL[phase]}</span>
+    <section className={`call is-${phase}`} role="dialog" aria-modal="true" aria-label="Voice call">
+      <header className="call-top">
+        {title && <p className="call-title one-line">{title}</p>}
+        <p className="call-status">
+          <span className="call-phase">{PHASE_LABEL[phase]}</span> · <span className="call-clock">{clock}</span>
+        </p>
         {voices && voice && (
           <SelectPill
             label="Voice"
@@ -467,10 +463,44 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
             onChange={chooseVoice}
           />
         )}
-        <span className="call-clock">{clock}</span>
+      </header>
+
+      <div className="call-center">
+        <button type="button" className="call-orb" ref={syncAnimations} key={phase} onClick={tapOrb} aria-label={hint || PHASE_LABEL[phase]}>
+          {phase === 'thinking' || phase === 'sending' ? (
+            <Dots />
+          ) : phase === 'speaking' ? (
+            <span className="call-bars" aria-hidden>
+              <i />
+              <i />
+              <i />
+              <i />
+            </span>
+          ) : phase === 'muted' ? (
+            <MicOff size={40} />
+          ) : (
+            <AudioLines size={40} />
+          )}
+        </button>
+        <p className={`call-caption ${heard && (phase === 'listening' || phase === 'approval' || phase === 'sending') ? 'is-you' : ''}`} aria-live="polite">
+          {caption}
+        </p>
       </div>
-      <p className={`call-caption ${heard && (phase === 'listening' || phase === 'approval' || phase === 'sending') ? 'is-you' : ''}`} aria-live="polite">
-        {caption}
+
+      {error && (
+        <div className="composer-note" role="alert">
+          <p>{error}</p>
+        </div>
+      )}
+      {pending && <CallApproval key={pending.approval.approvalId} pending={pending} base={base} />}
+
+      <p className="call-hint">
+        {fellBack && voice !== DEVICE_VOICE
+          ? 'The natural voice isn’t available right now, so this is your phone’s.'
+          : hint ||
+            (voiceTip && voice === DEVICE_VOICE && phase === 'thinking'
+              ? 'For a more natural voice: Settings → Accessibility → Spoken Content → Voices, and download an Enhanced one.'
+              : '\u00a0')}
       </p>
       <div className="call-row">
         <button
@@ -484,36 +514,44 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
           aria-pressed={muted}
           aria-label={muted ? 'Unmute' : 'Mute'}
         >
-          {muted ? <MicOff size={22} /> : <Mic size={22} />}
-        </button>
-        <button type="button" className="call-orb" ref={syncAnimations} key={phase} onClick={tapOrb} aria-label={hint || PHASE_LABEL[phase]}>
-          {phase === 'thinking' || phase === 'sending' ? (
-            <Dots />
-          ) : phase === 'speaking' ? (
-            <span className="call-bars" aria-hidden>
-              <i />
-              <i />
-              <i />
-              <i />
-            </span>
-          ) : phase === 'muted' ? (
-            <MicOff size={28} />
-          ) : (
-            <AudioLines size={28} />
-          )}
+          {muted ? <MicOff size={26} /> : <Mic size={26} />}
+          <span>{muted ? 'Unmute' : 'Mute'}</span>
         </button>
         <button type="button" className="call-btn end" onClick={end} aria-label="End the call">
-          <PhoneOff size={22} />
+          <PhoneOff size={26} />
+          <span>End</span>
         </button>
       </div>
-      <p className="call-hint">
-        {fellBack && voice !== DEVICE_VOICE
-          ? 'The natural voice isn’t available right now, so this is your phone’s.'
-          : hint ||
-            (voiceTip && voice === DEVICE_VOICE && phase === 'thinking'
-              ? 'For a more natural voice: Settings → Accessibility → Spoken Content → Voices, and download an Enhanced one.'
-              : '\u00a0')}
-      </p>
+    </section>
+  );
+}
+
+/** The agent's question, in a sentence, with the two answers: a yes or a no works aloud too. */
+function CallApproval({ pending, base }: { pending: PendingApproval; base?: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function decide(decision: 'allow' | 'deny') {
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/runs/${pending.runId}/approvals/${pending.approval.approvalId}`, { body: { decision } });
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="call-approval" aria-label="Approval needed">
+      <p className="call-approval-q">{askAloud(pending.approval, base)}</p>
+      {error && <p className="error-text">{error}</p>}
+      <div className="call-approval-actions">
+        <button type="button" className="btn ap-deny" disabled={busy} onClick={() => decide('deny')}>
+          No
+        </button>
+        <button type="button" className="btn ap-allow" disabled={busy} onClick={() => decide('allow')}>
+          Yes
+        </button>
+      </div>
     </section>
   );
 }

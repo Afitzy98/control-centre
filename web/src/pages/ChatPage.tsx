@@ -236,29 +236,32 @@ export function ChatPage({ id }: { id: string }) {
           ))}
       </div>
 
-      <div className={`dock ${pending ? 'with-approval' : ''}`}>
-        {pending && <ApprovalSheet runId={last.runId} approval={pending} base={base} pendingCount={last.pendingApprovals.length} />}
-        {calling && (
-          <CallBar
-            events={events}
-            drafts={drafts}
-            active={active}
-            pending={pending && { runId: last.runId, approval: pending }}
-            base={base}
-            carried={carried}
-            onSend={async (text) => {
-              try {
-                await api(`/chats/${id}/messages`, { body: { text, voice: true } });
-              } catch (e) {
-                // A server still on a build from before this route: reply the older way, as below.
-                if (!(e instanceof ApiError && e.status === 404 && e.message === 'Not found')) throw e;
-                await api(`/runs`, { body: { chatId: id, prompt: text, voice: true } });
-              }
-              follow();
-            }}
-            onEnd={() => setCalling(false)}
-          />
-        )}
+      {/* A call takes the whole screen, like a phone call: the chat carries on underneath. */}
+      {calling && (
+        <CallBar
+          events={events}
+          drafts={drafts}
+          active={active}
+          pending={pending && { runId: last.runId, approval: pending }}
+          base={base}
+          carried={carried}
+          title={title}
+          onSend={async (text) => {
+            try {
+              await api(`/chats/${id}/messages`, { body: { text, voice: true, fast: true } });
+            } catch (e) {
+              // A server still on a build from before this route: reply the older way, as below.
+              if (!(e instanceof ApiError && e.status === 404 && e.message === 'Not found')) throw e;
+              await api(`/runs`, { body: { chatId: id, prompt: text, voice: true, fast: true } });
+            }
+            follow();
+          }}
+          onEnd={() => setCalling(false)}
+        />
+      )}
+
+      <div className={`dock ${pending && !calling ? 'with-approval' : ''}`}>
+        {pending && !calling && <ApprovalSheet runId={last.runId} approval={pending} base={base} pendingCount={last.pendingApprovals.length} />}
         {chat && lastRun && !calling && (
           <Composer
             key={id}
@@ -378,21 +381,23 @@ export function NewChatPage({ projectId }: { projectId: string }) {
           </div>
         )}
       </div>
+      {project && calling && (
+        <CallBar
+          events={[]}
+          drafts={NO_DRAFTS}
+          active={false}
+          title={project.general ? 'General' : project.name}
+          onSend={async (text) => {
+            // Calls always use fast mode: a quick answer matters more on the phone.
+            const run = await api<Run>('/runs', { body: { projectId, prompt: text, voice: true, fast: true } });
+            // The call carries on in the new chat.
+            carryCall(run.chat_id);
+            window.location.replace(`#/c/${run.chat_id}`);
+          }}
+          onEnd={() => setCalling(false)}
+        />
+      )}
       <div className="dock">
-        {project && calling && (
-          <CallBar
-            events={[]}
-            drafts={NO_DRAFTS}
-            active={false}
-            onSend={async (text) => {
-              const run = await api<Run>('/runs', { body: { projectId, prompt: text, voice: true } });
-              // The call carries on in the new chat.
-              carryCall(run.chat_id);
-              window.location.replace(`#/c/${run.chat_id}`);
-            }}
-            onEnd={() => setCalling(false)}
-          />
-        )}
         {project && !calling && (
           <Composer
             key={projectId}

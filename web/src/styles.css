@@ -2584,7 +2584,8 @@ pre.out.failed {
   gap: 8px;
 }
 
-.approval .btn {
+.approval .btn,
+.call-approval .btn {
   min-height: 50px;
   padding: 0 8px;
   font-size: 15px;
@@ -2601,7 +2602,8 @@ pre.out.failed {
   background: rgba(255, 255, 255, 0.42);
 }
 
-.approval .ap-allow {
+.approval .ap-allow,
+.call-approval .ap-allow {
   background: var(--amber-ink);
   color: #ffd27a;
 }
@@ -2654,7 +2656,7 @@ pre.out.failed {
     color: var(--text);
   }
 
-  .call-btn:not(.on, .end):hover {
+  .call-btn:not(.on, .end):hover > svg {
     background: var(--surface-3);
   }
 
@@ -2910,39 +2912,58 @@ button.fast-toggle {
   max-height: 58dvh;
 }
 
-/* --- Voice call: in the dock, in the composer's place --------------------------------- */
+/* --- Voice call: the whole screen, like a phone call -------------------------------- */
 
 .call {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
-  padding: 14px 16px 10px;
-  border-radius: 26px;
-  background: var(--surface);
-  border: 1px solid var(--line-strong);
-  box-shadow: var(--shadow);
+  gap: 14px;
+  padding: calc(18px + env(safe-area-inset-top)) 24px calc(22px + env(safe-area-inset-bottom));
+  background:
+    radial-gradient(120% 60% at 50% 40%, var(--glow-1), transparent 70%),
+    radial-gradient(90% 50% at 50% 100%, var(--glow-2), transparent 70%),
+    var(--bg);
+  overflow-y: auto;
 }
 
 .call > .composer-note {
   align-self: stretch;
+  max-width: var(--col);
+  margin: 0 auto;
+  width: 100%;
 }
 
-.call-head {
+.call-top {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  align-self: stretch;
+  gap: 4px;
+  width: 100%;
+  max-width: var(--col);
+  text-align: center;
+}
+
+.call-title {
+  max-width: 100%;
+  font-family: var(--font-title);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.call-status {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--text-3);
 }
 
 .call-phase {
   color: var(--accent-ink);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
 }
 
 .call.is-muted .call-phase,
@@ -2962,21 +2983,30 @@ button.fast-toggle {
 /* Who's speaking: a natural voice made on the Mac, or the phone's own. */
 .call-voice {
   min-width: 0;
-  margin: -8px 0;
-  font-family: var(--font);
-  text-transform: none;
+  max-width: 100%;
 }
 
-/* What you're saying, or what the agent is saying now: a few lines at most. */
+.call-center {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 34px;
+  width: 100%;
+  max-width: 560px;
+  min-height: 0;
+}
+
+/* What you're saying, or what the agent is saying now. */
 .call-caption {
-  align-self: stretch;
-  min-height: 2.8em;
+  min-height: 4.2em;
   color: var(--text-2);
-  font-size: 16px;
+  font-size: 21px;
   line-height: 1.4;
   text-align: center;
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 5;
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
@@ -2986,52 +3016,29 @@ button.fast-toggle {
   color: var(--text);
 }
 
-.call-row {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 28px;
-}
-
-.call-btn {
-  display: grid;
-  place-items: center;
-  width: 52px;
-  height: 52px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--surface-2);
-  color: var(--text);
-  cursor: pointer;
-}
-
-.call-btn.on {
-  background: var(--text);
-  color: var(--bg);
-}
-
-.call-btn.end {
-  background: var(--text);
-  color: var(--bg);
-}
-
 .call-orb {
   display: grid;
   place-items: center;
-  width: 80px;
-  height: 80px;
+  width: 148px;
+  height: 148px;
   border: 0;
   border-radius: 50%;
   background: var(--grad);
   color: var(--on-accent);
-  box-shadow: 0 0 0 6px var(--accent-soft), var(--glow);
+  box-shadow: 0 0 0 10px var(--accent-soft), var(--glow);
   cursor: pointer;
 }
 
 .call.is-thinking .call-orb,
 .call.is-sending .call-orb {
   background: var(--surface-3);
-  box-shadow: 0 0 0 6px var(--accent-soft);
+  box-shadow: 0 0 0 10px var(--accent-soft);
+}
+
+.call.is-thinking .call-orb .dots i,
+.call.is-sending .call-orb .dots i {
+  width: 11px;
+  height: 11px;
 }
 
 .call.is-muted .call-orb {
@@ -3041,29 +3048,92 @@ button.fast-toggle {
 }
 
 .call.is-approval .call-orb {
-  box-shadow: 0 0 0 6px var(--amber-soft);
+  box-shadow: 0 0 0 10px var(--amber-soft);
 }
 
 /* The agent talking: four bars that rise and fall out of step. */
 .call-bars {
   display: flex;
   align-items: center;
-  gap: 4px;
-  height: 30px;
+  gap: 7px;
+  height: 56px;
 }
 
 .call-bars i {
-  width: 5px;
-  height: 14px;
-  border-radius: 3px;
+  width: 9px;
+  height: 24px;
+  border-radius: 5px;
   background: var(--on-accent);
+}
+
+/* The agent asking for your OK: amber, the loudest thing on the call. */
+.call-approval {
+  width: 100%;
+  max-width: 480px;
+  padding: 16px;
+  border-radius: 22px;
+  background: var(--amber);
+  color: var(--amber-ink);
+}
+
+.call-approval-q {
+  margin-bottom: 12px;
+  font-family: var(--font-title);
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.call-approval-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
 }
 
 .call-hint {
   min-height: 1.4em;
+  max-width: 480px;
   color: var(--text-3);
-  font-size: 13px;
+  font-size: 14px;
   text-align: center;
+}
+
+.call-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 64px;
+}
+
+.call-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.call-btn > svg {
+  box-sizing: content-box;
+  padding: 19px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.call-btn.on > svg {
+  background: var(--text);
+  color: var(--bg);
+}
+
+.call-btn.end > svg {
+  background: var(--red);
+  color: #fff;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -3095,23 +3165,23 @@ button.fast-toggle {
 
 @keyframes call-breathe {
   50% {
-    box-shadow: 0 0 0 14px var(--accent-soft), var(--glow);
+    box-shadow: 0 0 0 26px var(--accent-soft), var(--glow);
   }
 }
 
 @keyframes call-breathe-amber {
   50% {
-    box-shadow: 0 0 0 14px var(--amber-soft);
+    box-shadow: 0 0 0 26px var(--amber-soft);
   }
 }
 
 @keyframes call-bar {
   0%,
   100% {
-    height: 8px;
+    height: 14px;
   }
   50% {
-    height: 28px;
+    height: 54px;
   }
 }
 

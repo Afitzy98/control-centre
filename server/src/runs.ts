@@ -391,7 +391,8 @@ export class RunManager {
       profile: opts.profile ?? last?.profile ?? project.profile,
       model: opts.model !== undefined ? opts.model || null : last ? last.model : project.model,
       effort: opts.effort !== undefined ? opts.effort || null : (last?.effort ?? null),
-      fast: opts.fast !== undefined ? Number(opts.fast) : (last?.fast ?? 0),
+      // Calls always run in fast mode: on the phone a quick answer matters most.
+      fast: opts.voice ? 1 : opts.fast !== undefined ? Number(opts.fast) : (last?.fast ?? 0),
       status: 'running',
       result: null,
       error: null,
