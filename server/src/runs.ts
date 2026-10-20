@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { EffortLevel, HookCallbackMatcher, Options, PermissionResult, PermissionUpdate, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentQuery, StartAgent } from './agent.js';
@@ -178,7 +179,16 @@ interface ActiveRun {
   idleSince?: number;
   /** Cut off by a restart: it ends as interrupted, and its queued messages aren't carried over. */
   interrupted?: boolean;
+  /** Its end has been recorded: by the agent finishing, or by its process going away without that. */
+  finished?: boolean;
 }
+
+/**
+ * How long a run may outlive its Claude Code process. The SDK normally ends the run within a
+ * moment of the process exiting; one still open after this never will, and would hold up every
+ * restart (and so every update) for good.
+ */
+const ORPHAN_GRACE_MS = 15_000;
 
 /** A run that's still going, as a restart waiting on it describes it. */
 export interface LiveRun {
@@ -588,6 +598,15 @@ export class RunManager {
       // A finished tool call is a turn boundary: Claude Code waits for these hooks before its next
       // request, and folds in any message written to the input before they return.
       hooks: { PostToolUse: [this.boundaryHook(active)], PostToolUseFailure: [this.boundaryHook(active)] },
+      // Start Claude Code as the SDK would, but watch the process, so a run never outlives it.
+      spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
+        const child = spawn(command, args, { cwd, env, signal, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+        let stderr = '';
+        child.stderr.on('data', (chunk) => (stderr = (stderr + chunk).slice(-2000)));
+        child.on('error', () => {}); // the SDK sees spawn failures through the streams
+        child.on('exit', (code, sig) => this.processGone(active, code ?? sig ?? 'unknown', stderr));
+        return child;
+      },
     };
     if (run.model) options.model = run.model;
     if (run.effort) options.effort = run.effort;
@@ -823,16 +842,43 @@ export class RunManager {
         this.emit(active, 'error', { message });
       }
     } finally {
-      active.input.close();
-      this.active.delete(run.id);
-      if (!active.interrupted) {
-        db.prepare('UPDATE runs SET status = ?, finished_at = ? WHERE id = ?').run(finalStatus, Date.now(), run.id);
-        this.emit(active, 'status', { status: finalStatus });
-        this.carryOver(active);
-      }
-      this.emit(active, 'end', {});
-      active.listeners.clear();
+      this.finish(active, finalStatus);
     }
+  }
+
+  /** Records a run's end, once: its status, carried-over messages, and the end event. */
+  private finish(active: ActiveRun, status: RunStatus): void {
+    if (active.finished) return;
+    active.finished = true;
+    active.input.close();
+    this.active.delete(active.id);
+    if (!active.interrupted) {
+      db.prepare('UPDATE runs SET status = ?, finished_at = ? WHERE id = ?').run(status, Date.now(), active.id);
+      this.emit(active, 'status', { status });
+      this.carryOver(active);
+    }
+    this.emit(active, 'end', {});
+    active.listeners.clear();
+  }
+
+  /**
+   * The run's Claude Code process exited. Normally the SDK ends the run straight after; if it's
+   * still open once the grace period is up, end it here, so it doesn't hold up restarts forever.
+   */
+  private processGone(active: ActiveRun, exit: number | string, stderr: string): void {
+    setTimeout(() => {
+      if (active.finished || this.active.get(active.id) !== active) return;
+      const detail = stderr.trim().split('\n').pop();
+      console.error(`Run ${active.id}: Claude Code exited (${exit}) but the run stayed open; closing it.${detail ? ` ${detail}` : ''}`);
+      active.abort.abort();
+      for (const pending of active.approvals.values()) pending.resolve({ decision: 'deny', message: 'The agent stopped' });
+      // Its reply was in and it was only waiting on background work: that's done, not failed.
+      if (active.stopping || active.idleSince !== undefined) return this.finish(active, active.stopping ? 'stopped' : 'done');
+      const message = `The agent’s process ended (${exit}) without finishing the run, so it was closed. Reply to carry on.`;
+      db.prepare('UPDATE runs SET error = COALESCE(error, ?) WHERE id = ?').run(message, active.id);
+      this.emit(active, 'error', { message });
+      this.finish(active, 'error');
+    }, ORPHAN_GRACE_MS).unref();
   }
 
   /**
