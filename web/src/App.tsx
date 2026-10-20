@@ -8,6 +8,7 @@ import { ProjectPage } from './pages/ProjectPage';
 import { ProjectSettingsPage } from './pages/ProjectSettings';
 import { ShellProvider, TopBar } from './shell';
 import type { Run } from './types';
+import { UpdateBanner } from './Update';
 
 function useHashRoute(): string[] {
   const read = () => window.location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
@@ -78,7 +79,10 @@ export function App() {
 
   return (
     <ShellProvider route={route}>
-      <main className="main">{page}</main>
+      <main className="main">
+        <UpdateBanner />
+        {page}
+      </main>
     </ShellProvider>
   );
 }

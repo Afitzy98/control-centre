@@ -174,6 +174,21 @@ interface ActiveRun {
   /** The message being streamed, and its block in progress. */
   messageId?: string;
   draft: Draft | null;
+  /** Its result is in and its input closed, but it's still open: Claude Code is waiting on background work. */
+  idleSince?: number;
+  /** Cut off by a restart: it ends as interrupted, and its queued messages aren't carried over. */
+  interrupted?: boolean;
+}
+
+/** A run that's still going, as a restart waiting on it describes it. */
+export interface LiveRun {
+  runId: string;
+  chatId: string;
+  project: string;
+  title: string;
+  /** Finished its turn and waiting on background work it will be woken for; restarting kills that work. */
+  background: boolean;
+  since: number;
 }
 
 const READ_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'TodoWrite', 'Agent', 'Task'];
@@ -301,6 +316,41 @@ export class RunManager {
 
   get activeCount(): number {
     return this.active.size;
+  }
+
+  /** Every run still going, for a restart that waits on them. */
+  liveRuns(): LiveRun[] {
+    const title = db.prepare('SELECT prompt, created_at FROM runs WHERE chat_id = ? ORDER BY created_at LIMIT 1');
+    const started = db.prepare('SELECT created_at FROM runs WHERE id = ?');
+    return [...this.active.values()].map((run) => {
+      const first = title.get(run.chatId) as { prompt: string } | undefined;
+      const line = (first?.prompt ?? '').split('\n').find((l) => l.trim())?.trim() ?? '';
+      return {
+        runId: run.id,
+        chatId: run.chatId,
+        project: run.project.name,
+        title: line.length > 80 ? `${line.slice(0, 79)}…` : line,
+        background: run.idleSince !== undefined,
+        since: run.idleSince ?? (started.get(run.id) as { created_at: number }).created_at,
+      };
+    });
+  }
+
+  /**
+   * The service is restarting now: every live run ends as interrupted (a reply carries the chat on)
+   * and its agent is stopped, along with any background work it started.
+   */
+  interruptAll(): number {
+    const live = [...this.active.values()];
+    for (const run of live) {
+      run.interrupted = true;
+      run.stopping = true;
+      for (const pending of run.approvals.values()) pending.resolve({ decision: 'deny', message: 'The control centre restarted' });
+      db.prepare('UPDATE runs SET status = ?, finished_at = ? WHERE id = ?').run('interrupted', Date.now(), run.id);
+      this.emit(run, 'status', { status: 'interrupted' });
+      run.abort.abort();
+    }
+    return live.length;
   }
 
   isActive(runId: string): boolean {
@@ -531,7 +581,8 @@ export class RunManager {
       abortController: active.abort,
       settingSources: ['user', 'project', 'local'], // loads CLAUDE.md and your Claude Code settings
       systemPrompt: { type: 'preset', preset: 'claude_code', append: SYSTEM_APPEND },
-      env: { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: 'control-centre/0.1' },
+      // The run's id lets `scripts/service.sh deploy` tell its own run from the others a restart waits on.
+      env: { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: 'control-centre/0.1', CONTROL_CENTRE_RUN_ID: active.id },
       canUseTool: (toolName, input, { signal, suggestions }) =>
         this.requestApproval(active, toolName, input, signal, suggestions),
       // A finished tool call is a turn boundary: Claude Code waits for these hooks before its next
@@ -623,6 +674,7 @@ export class RunManager {
   private handleMessage(active: ActiveRun, run: Run, message: SDKMessage): void {
     // Loose access on purpose: the SDK's message union is large and grows between versions.
     const m = message as any;
+    if (m.type === 'assistant' || m.type === 'stream_event') active.idleSince = undefined;
     switch (m.type) {
       case 'system':
         if (m.subtype === 'init') {
@@ -705,7 +757,10 @@ export class RunManager {
         // closes and the run finishes. A message sent after this point becomes a follow-up run.
         // While stopping, nothing new goes in: queued messages wait for the next run instead.
         if (active.queued.length && !active.stopping) this.deliver(active);
-        else active.input.close();
+        else {
+          active.input.close();
+          active.idleSince = Date.now();
+        }
         break;
       }
     }
@@ -769,10 +824,12 @@ export class RunManager {
       }
     } finally {
       active.input.close();
-      db.prepare('UPDATE runs SET status = ?, finished_at = ? WHERE id = ?').run(finalStatus, Date.now(), run.id);
-      this.emit(active, 'status', { status: finalStatus });
       this.active.delete(run.id);
-      this.carryOver(active);
+      if (!active.interrupted) {
+        db.prepare('UPDATE runs SET status = ?, finished_at = ? WHERE id = ?').run(finalStatus, Date.now(), run.id);
+        this.emit(active, 'status', { status: finalStatus });
+        this.carryOver(active);
+      }
       this.emit(active, 'end', {});
       active.listeners.clear();
     }

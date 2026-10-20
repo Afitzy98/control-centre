@@ -86,6 +86,20 @@ export interface Meta {
   projectRoots: string[];
   maxConcurrentRuns: number;
   auth: 'api-key' | 'claude-login';
+  /** The running server's build. */
+  build: string;
+  /** A deploy waiting to restart the server onto its build, once these runs finish. */
+  update: { waitingFor: LiveRun[] } | null;
+}
+
+export interface LiveRun {
+  runId: string;
+  chatId: string;
+  project: string;
+  title: string;
+  /** Finished its turn, waiting on background work it will be woken for. */
+  background: boolean;
+  since: number;
 }
 
 export interface RunEvent {

@@ -46,6 +46,8 @@ export const config = {
 
 // `scripts/service.sh deploy` creates this file; the server restarts itself once no runs are active.
 export const RESTART_FLAG = path.join(config.dataDir, 'restart-requested');
+// While a restart waits, the server lists the runs it's waiting for here, for the deploy to print.
+export const RESTART_WAITING = path.join(config.dataDir, 'restart-waiting');
 
 if (!config.token && config.tailscaleUsers.length === 0) {
   console.error('Set TAILSCALE_USERS (your Tailscale login) or CONTROL_TOKEN (`npm run token`) in .env.');

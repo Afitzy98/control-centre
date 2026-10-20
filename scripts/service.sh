@@ -60,6 +60,42 @@ smoke_test() {
   return $ok
 }
 
+# Ask the running service to restart onto the new build once no agent is running, then say
+# honestly what it's waiting for. The service lists the runs it waits on in restart-waiting
+# (run id, project, title, "background"); an agent's own run is named by CONTROL_CENTRE_RUN_ID.
+request_restart() {
+  local dir own others=() mine=0 id project title background
+  dir="$(data_dir)"
+  own="${CONTROL_CENTRE_RUN_ID:-}"
+  mkdir -p "$dir"
+  rm -f "$dir/restart-waiting"
+  touch "$dir/restart-requested"
+  for _ in $(seq 1 8); do
+    [[ -f "$dir/restart-waiting" || ! -f "$dir/restart-requested" ]] && break
+    sleep 1
+  done
+  if [[ ! -f "$dir/restart-requested" ]]; then
+    echo "Build passed. No agent was running, so the service is restarting onto it now."
+    return
+  fi
+  if [[ ! -f "$dir/restart-waiting" ]]; then
+    echo "Build passed. The service hasn't answered the restart request yet; it restarts once no agent is running."
+    return
+  fi
+  while IFS=$'\t' read -r id project title background; do
+    [[ -n "$id" ]] || continue
+    if [[ "$id" == "$own" ]]; then mine=1; continue; fi
+    others+=("$project: “$title”${background:+ (waiting on background work)}")
+  done < "$dir/restart-waiting"
+  if [[ ${#others[@]} -eq 0 ]]; then
+    echo "Build passed. The service restarts onto it when this agent's run ends. It isn't live yet."
+    return
+  fi
+  echo "Build passed, but it isn't live yet. The restart is waiting on ${#others[@]} other agent run(s)$([[ $mine -eq 1 ]] && echo " as well as this one"):"
+  printf '  - %s\n' "${others[@]}"
+  echo "It applies when they finish, or use Restart now in the app's update banner."
+}
+
 check_prereqs() {
   [[ "$(uname)" == "Darwin" ]] || { echo "This script is for macOS (launchd)."; exit 1; }
   command -v node >/dev/null || { echo "Node.js not found on PATH."; exit 1; }
@@ -250,9 +286,7 @@ EOF
       echo "Build passed, but the service isn't installed. Run: scripts/service.sh install"
       exit 0
     fi
-    mkdir -p "$(data_dir)"
-    touch "$(data_dir)/restart-requested"
-    echo "Build passed. The service will restart onto it as soon as no agent is running (including this one)."
+    request_restart
     ;;
   update)
     update

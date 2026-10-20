@@ -1,11 +1,12 @@
-import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { loadAgent } from './agent.js';
 import { ICON_TYPES } from './icons.js';
 import { defaultModel, EFFORTS, modelOptions, refreshModels } from './models.js';
 import { login, logout, isAuthed, requireAuth } from './auth.js';
-import { RESTART_FLAG, config } from './config.js';
+import { build } from './build.js';
+import { RESTART_FLAG, RESTART_WAITING, config } from './config.js';
 import {
   PROFILES,
   ValidationError,
@@ -55,7 +56,17 @@ app.get('/api/meta', (_req, res) => {
     projectRoots: config.projectRoots,
     maxConcurrentRuns: config.maxConcurrentRuns,
     auth: process.env.ANTHROPIC_API_KEY ? 'api-key' : 'claude-login',
+    build: build.id,
+    // A deploy is built and waiting for these runs to finish before the server restarts onto it.
+    update: existsSync(RESTART_FLAG) ? { waitingFor: runs.liveRuns() } : null,
   });
+});
+
+// Applies a waiting update now: interrupts the runs it was waiting for, then restarts.
+app.post('/api/restart', (_req, res) => {
+  if (!existsSync(RESTART_FLAG)) return void res.status(409).json({ error: 'No update is waiting' });
+  res.json({ ok: true });
+  setTimeout(() => restart('Restart requested from the app'), 200);
 });
 
 // The Claude subscription's session and weekly use, as the latest run reported it.
@@ -363,15 +374,17 @@ app.post('/api/speech', async (req, res) => {
   }
 });
 
+// Most likely a page from a newer build than this server, which hasn't restarted onto it yet.
 app.use('/api', (_req, res) => {
-  res.status(404).json({ error: 'Not found' });
+  res.status(404).json({ error: 'This page is out of date. Reload to update.' });
 });
 
 // --- Web UI ---------------------------------------------------------------------
-if (existsSync(config.webDir)) {
+const webDir = build.webDir;
+if (webDir) {
   // Hashed assets can be cached forever; index.html must not be, so a deploy shows up on the next load.
   app.use(
-    express.static(config.webDir, {
+    express.static(webDir, {
       index: 'index.html',
       setHeaders: (res, file) => {
         res.setHeader('Cache-Control', file.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache');
@@ -380,7 +393,7 @@ if (existsSync(config.webDir)) {
   );
   app.get('/{*splat}', (_req, res) => {
     res.setHeader('Cache-Control', 'no-cache');
-    res.sendFile(path.join(config.webDir, 'index.html'));
+    res.sendFile(path.join(webDir, 'index.html'));
   });
 } else {
   app.get('/', (_req, res) => {
@@ -399,18 +412,35 @@ const server = app.listen(config.port, config.host, (err?: Error) => {
     console.error(`Could not listen on ${config.host}:${config.port}: ${err.message}`);
     process.exit(1);
   }
-  console.log(`Control centre listening on http://${config.host}:${config.port}`);
+  console.log(`Control centre listening on http://${config.host}:${config.port} (build ${build.id})`);
 });
 
-// A deploy asks for a restart; wait until no agent is running (often the one that deployed),
-// then exit and let launchd start the new build.
-rmSync(RESTART_FLAG, { force: true });
-setInterval(() => {
-  if (!existsSync(RESTART_FLAG) || runs.activeCount > 0) return;
+// Exit and let launchd start the new build. Runs still going are interrupted: given a moment
+// for their agents to stop, they're marked so, and a reply carries each chat on.
+let restarting = false;
+function restart(reason: string): void {
+  if (restarting) return;
+  restarting = true;
   rmSync(RESTART_FLAG, { force: true });
-  console.log('Restart requested by a deploy, exiting so launchd starts the new build');
+  rmSync(RESTART_WAITING, { force: true });
+  const interrupted = runs.interruptAll();
+  console.log(`${reason}, exiting so launchd starts the new build${interrupted ? ` (interrupted ${interrupted} runs)` : ''}`);
   server.close();
-  process.exit(0);
+  setTimeout(() => process.exit(0), interrupted ? 1500 : 0);
+}
+
+// A deploy asks for a restart; wait until no agent is running (often the one that deployed).
+// Meanwhile list the runs it waits for, one per line, for the deploy to print:
+// run id, project, title, and "background" for one waiting on background work.
+rmSync(RESTART_FLAG, { force: true });
+rmSync(RESTART_WAITING, { force: true });
+setInterval(() => {
+  if (restarting) return;
+  if (!existsSync(RESTART_FLAG)) return void rmSync(RESTART_WAITING, { force: true });
+  if (runs.activeCount === 0) return restart('Restart requested by a deploy');
+  const clean = (s: string) => s.replace(/\s+/g, ' ');
+  const lines = runs.liveRuns().map((r) => [r.runId, clean(r.project), clean(r.title), r.background ? 'background' : ''].join('\t'));
+  writeFileSync(RESTART_WAITING, `${lines.join('\n')}\n`);
 }, 2000).unref();
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

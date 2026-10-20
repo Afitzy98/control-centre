@@ -600,6 +600,52 @@ pre {
   }
 }
 
+/* --- Update banner: a deploy waiting to restart, or done ------------------------------ */
+
+.update-bar {
+  position: sticky;
+  top: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: calc(4px + env(safe-area-inset-top)) max(var(--gutter), calc((100% - var(--col)) / 2 + 32px)) 4px;
+  background: var(--bg-blur);
+  background-image: var(--grad-soft);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid var(--grad-line);
+}
+
+.update-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--text);
+}
+
+.update-bar .btn {
+  flex: none;
+  min-height: 36px;
+}
+
+/* The phone's top bar sticks under the banner, which already clears the notch. */
+:root.has-banner .topbar {
+  top: var(--banner-h, 48px);
+  padding-top: 0;
+  min-height: var(--top-h);
+}
+
+@media (min-width: 900px) {
+  .update-bar {
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+}
+
 /* --- Phone top bar ---------------------------------------------------------------- */
 
 .topbar {

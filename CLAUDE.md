@@ -34,7 +34,9 @@ Runs use streaming input: `RunManager` owns each run's input stream and pushes t
 
 You are probably running inside the control centre service itself. Restarting it with `scripts/service.sh restart`, `launchctl kickstart`, or by killing the node process also kills you, cuts off the run the user is watching, and marks it interrupted.
 
-To ship a change, run `scripts/service.sh deploy`. It runs typecheck and build, starts the new build on a spare port to check it boots, then asks the service to restart once no agent is running, which is usually right after your run ends. If any step fails, the running service is left alone. Fix the problem and deploy again. The user reloads the page to see the new UI.
+To ship a change, run `scripts/service.sh deploy`. It runs typecheck and build, starts the new build on a spare port to check it boots, then asks the service to restart once no agent is running, which is usually right after your run ends. If any step fails, the running service is left alone. Fix the problem and deploy again.
+
+The server serves the UI from a copy of `dist/web` taken at startup (`server/src/build.ts`, kept in `DATA_DIR/web/<build id>`), so a rebuilt `dist/` never reaches the browser before its server does. `/api/meta` gives the build id and, while a restart waits, the runs it waits on (`background` for one idle on background work); the UI shows an update banner with Restart now (`POST /api/restart`, which interrupts those runs) and reloads onto the new build after the restart. Deploy prints the other runs holding the restart up (agents get `CONTROL_CENTRE_RUN_ID`, so their own run is told apart): say the change isn't live yet when it does.
 
 ## Commits and releases
 

@@ -6,7 +6,9 @@ import type { AgentQuery, StartAgent } from './agent.js';
 // asks to run a command (unless the run has full access) — enough to exercise the UI. Like the
 // real CLI it reads its prompt as a stream: messages that arrive at a tool boundary are mentioned
 // in the same turn, and ones that arrive after a turn start another. FAKE_AGENT_STEP_MS sets the
-// pace (default 900ms a step).
+// pace (default 900ms a step). A prompt that mentions "background" leaves work running after its
+// result, as Claude Code does with a background task, and wakes again when it finishes
+// (FAKE_AGENT_BACKGROUND_MS, default 10 minutes).
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const msg = (m: Record<string, unknown>) => m as unknown as SDKMessage;
@@ -179,6 +181,16 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
       const summary = yield* voice ? voiceTurn(prompt.slice(voice[0].length)) : turn === 1 ? firstTurn(prompt) : laterTurn(prompt);
       if (interrupted) return;
       yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: summary, total_cost_usd: 0.0412 * turn, duration_ms: Date.now() - started, num_turns: 6 * turn, ...fastMode });
+      if (/background/i.test(prompt)) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, Number(process.env.FAKE_AGENT_BACKGROUND_MS ?? 600_000));
+          signal.addEventListener('abort', () => (clearTimeout(timer), resolve()), { once: true });
+        });
+        if (interrupted || signal.aborted) return;
+        const done = 'The background job finished. Everything passed.';
+        yield* say(done);
+        yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: done, total_cost_usd: 0.0412 * turn, duration_ms: Date.now() - started, num_turns: 6 * turn, ...fastMode });
+      }
       prompt = await nextPrompt();
     }
   }

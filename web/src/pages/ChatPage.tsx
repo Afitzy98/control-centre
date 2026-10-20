@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { api, ApiError, usePolled } from '../api';
+import { api, usePolled } from '../api';
 import { ChevronRight } from 'lucide-react';
 import { Dots, Markdown, ProjectIcon, SelectPill, Skeleton } from '../components';
 import { CallBar, carryCall, takeCall } from '../Call';
@@ -228,7 +228,7 @@ export function ChatPage({ id }: { id: string }) {
               {run.blocks.map((block) => (
                 <BlockView key={block.key} block={block} base={base} live={live} chatId={id} />
               ))}
-              {cutOff && <p className="turn-note">{STATUS_LABEL[status!]}</p>}
+              {cutOff && <p className="turn-note">{status === 'interrupted' ? 'Interrupted by a restart. Reply to carry on.' : STATUS_LABEL[status!]}</p>}
             </section>
           );
         })}
@@ -253,13 +253,7 @@ export function ChatPage({ id }: { id: string }) {
           carried={carried}
           title={title}
           onSend={async (text) => {
-            try {
-              await api(`/chats/${id}/messages`, { body: { text, voice: true, fast: true } });
-            } catch (e) {
-              // A server still on a build from before this route: reply the older way, as below.
-              if (!(e instanceof ApiError && e.status === 404 && e.message === 'Not found')) throw e;
-              await api(`/runs`, { body: { chatId: id, prompt: text, voice: true, fast: true } });
-            }
+            await api(`/chats/${id}/messages`, { body: { text, voice: true, fast: true } });
             follow();
           }}
           onEnd={() => setCalling(false)}
@@ -282,14 +276,7 @@ export function ChatPage({ id }: { id: string }) {
             onCall={() => setCalling(true)}
             onSend={async ({ prompt, images, profile, model, effort, fast }) => {
               // Joins the running agent at its next step, or starts the chat's next run.
-              try {
-                await api(`/chats/${id}/messages`, { body: { text: prompt, images, profile, model, effort, fast } });
-              } catch (e) {
-                // A server still on a build from before this route (its restart is waiting on a
-                // run) answers with the catch-all 404; reply the older way, as a follow-up run.
-                if (!(e instanceof ApiError && e.status === 404 && e.message === 'Not found')) throw e;
-                await api(`/runs`, { body: { chatId: id, prompt, images, profile, model, effort } });
-              }
+              await api(`/chats/${id}/messages`, { body: { text: prompt, images, profile, model, effort, fast } });
               follow();
             }}
           />
