@@ -21,6 +21,8 @@ export const fakeAgent: StartAgent = (prompt: string, options: Options): AgentQu
   async function* run(): AsyncGenerator<SDKMessage> {
     const started = Date.now();
     yield msg({ type: 'system', subtype: 'init', session_id: sessionId, model: options.model ?? 'claude-sonnet-5-5', cwd, permissionMode: options.permissionMode, tools: ['Read', 'Bash'] });
+    const hours = (h: number) => Math.round(Date.now() / 1000 + h * 3600);
+    yield msg({ type: 'rate_limit_event', session_id: sessionId, rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', resetsAt: hours(3), unifiedWindows: { five_hour: { utilization: 0.12, resetsAt: hours(3) }, seven_day: { utilization: 0.18, resetsAt: hours(80) } } } });
     await sleep(300);
     yield assistant([{ type: 'text', text: `I'll look at how the project is laid out first, then make the change for: **${prompt.slice(0, 60)}**.` }]);
 

@@ -1,5 +1,5 @@
 import DOMPurify from 'dompurify';
-import { ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CirclePause, CircleX, Laptop, LoaderCircle } from 'lucide-react';
+import { ChevronDown, ChevronRight, CircleAlert, CircleCheck, CirclePause, CircleX, Laptop, LoaderCircle } from 'lucide-react';
 import { marked } from 'marked';
 import { useMemo, type ReactNode } from 'react';
 import type { Project, RunStatus } from './types';
@@ -50,7 +50,7 @@ export function ChatTrail({ status }: { status: RunStatus }) {
   return status === 'running' || status === 'waiting' || status === 'error' ? <StatusIcon status={status} /> : <Chevron />;
 }
 
-export function Group({ title, tone, action, children }: { title?: string; tone?: 'amber'; action?: ReactNode; children: ReactNode }) {
+export function Group({ title, tone, action, children }: { title?: ReactNode; tone?: 'amber'; action?: ReactNode; children: ReactNode }) {
   return (
     <section className={`group ${tone ? `group-${tone}` : ''}`}>
       {(title || action) && (
@@ -74,36 +74,64 @@ export function Empty({ icon, title, children }: { icon?: ReactNode; title: stri
   );
 }
 
-export function LargeTitle({ title, subtitle, action }: { title: string; subtitle?: string; action?: ReactNode }) {
+/**
+ * A choice shown as a pill that fits its current label. The native <select> sits invisibly
+ * on top, so a phone opens its own picker.
+ */
+export function SelectPill<T extends string>({
+  label,
+  icon,
+  value,
+  options,
+  onChange,
+  className = '',
+}: {
+  label: string;
+  icon?: ReactNode;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (value: T) => void;
+  className?: string;
+}) {
   return (
-    <header className="large-title">
-      <div>
-        <h1>{title}</h1>
-        {subtitle && <p className="subtitle">{subtitle}</p>}
-      </div>
-      {action}
-    </header>
+    <label className={`select-pill ${className}`}>
+      {icon}
+      <span className="select-pill-text">{options.find((o) => o.value === value)?.label ?? value}</span>
+      <ChevronDown size={13} strokeWidth={2.4} className="select-pill-chev" aria-hidden />
+      <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value as T)}>
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 
-/** Top bar for detail screens: back on the left, optional action on the right. */
-export function BackBar({ fallback, label, action }: { fallback: string; label: string; action?: ReactNode }) {
-  function back(e: React.MouseEvent) {
-    e.preventDefault();
-    if (sessionStorage.getItem('cc:navigated')) {
-      window.history.back();
-    } else {
-      window.location.hash = fallback;
-    }
-  }
+/** A page's title block: optional tile, a large title, a quiet line under it, and actions on the right. */
+export function PageTitle({
+  icon,
+  title,
+  meta,
+  actions,
+  className = '',
+}: {
+  icon?: ReactNode;
+  title: ReactNode;
+  meta?: ReactNode;
+  actions?: ReactNode;
+  className?: string;
+}) {
   return (
-    <nav className="backbar">
-      <a href={fallback} onClick={back} className="back">
-        <ChevronLeft size={24} strokeWidth={2.2} />
-        {label}
-      </a>
-      {action}
-    </nav>
+    <header className={`page-title ${className}`}>
+      {icon}
+      <div className="page-title-text">
+        <h1>{title}</h1>
+        {meta && <div className="page-meta">{meta}</div>}
+      </div>
+      {actions && <div className="page-actions">{actions}</div>}
+    </header>
   );
 }
 

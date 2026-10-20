@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, usePolled } from '../api';
-import { BackBar, Group, Skeleton } from '../components';
+import { Group, PageTitle, Skeleton } from '../components';
+import { Crumb, TopBar } from '../shell';
 import type { Profile, Project } from '../types';
 import { MODEL_SUGGESTIONS, modelLabel, PROFILE_LABEL, PROFILES, shortPath } from '../util';
 
@@ -9,10 +10,10 @@ export function ProjectSettingsPage({ id }: { id: string }) {
 
   if (error || !project) {
     return (
-      <>
-        <BackBar fallback={`#/p/${id}`} label="Back" />
-        {error ? <p className="error-text pad">{error}</p> : <Skeleton rows={3} />}
-      </>
+      <div className="page">
+        <TopBar back={{ href: `#/p/${id}`, label: 'Project' }} />
+        {error ? <p className="error-text">{error}</p> : <Skeleton rows={3} />}
+      </div>
     );
   }
 
@@ -20,12 +21,10 @@ export function ProjectSettingsPage({ id }: { id: string }) {
   const git = s?.git;
 
   return (
-    <>
-      <BackBar fallback={`#/p/${id}`} label={project.name} />
-      <header className="detail-head">
-        <h1>Settings</h1>
-        <p className="mono-meta">{shortPath(project.path)}</p>
-      </header>
+    <div className="page">
+      <TopBar back={{ href: `#/p/${id}`, label: project.name }} title="Settings" subtitle={project.name} />
+      <Crumb href={`#/p/${id}`} label={project.name} />
+      <PageTitle title="Settings" meta={<p className="mono-meta">{shortPath(project.path)}</p>} />
 
       <div className="facts">
         <div className="fact">
@@ -47,7 +46,7 @@ export function ProjectSettingsPage({ id }: { id: string }) {
       </div>
 
       <ProjectSettings project={project} onSaved={reload} />
-    </>
+    </div>
   );
 }
 
@@ -122,7 +121,7 @@ function ProjectSettings({ project, onSaved }: { project: Project; onSaved: () =
         )}
         <div className="form-actions-right">
           {message && <span className="muted small">{message}</span>}
-          <button type="button" className="btn btn-small" onClick={save}>
+          <button type="button" className="btn btn-small btn-primary" onClick={save}>
             Save
           </button>
         </div>

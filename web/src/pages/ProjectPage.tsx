@@ -1,6 +1,7 @@
-import { MessageSquare, Plus, Settings } from 'lucide-react';
+import { MessageSquare, Settings, SquarePen } from 'lucide-react';
 import { usePolled } from '../api';
-import { BackBar, ChatTrail, Empty, Group, ProjectIcon, Skeleton } from '../components';
+import { ChatTrail, Empty, Group, PageTitle, ProjectIcon, Skeleton } from '../components';
+import { Crumb, TopBar } from '../shell';
 import type { Project } from '../types';
 import { PROFILE_LABEL, shortPath, timeAgo } from '../util';
 
@@ -8,17 +9,18 @@ export function ProjectPage({ id }: { id: string }) {
   const { data: project, error } = usePolled<Project>(`/projects/${id}`, 4000);
 
   const gear = (
-    <a href={`#/p/${id}/settings`} className="icon-btn bare" aria-label="Project settings">
-      <Settings size={22} />
+    <a href={`#/p/${id}/settings`} className="icon-btn" aria-label="Project settings">
+      <Settings size={21} />
     </a>
   );
+  const back = { href: '#/', label: 'Overview' };
 
   if (error || !project) {
     return (
-      <>
-        <BackBar fallback="#/" label="Home" />
-        {error ? <p className="error-text pad">{error}</p> : <Skeleton rows={3} />}
-      </>
+      <div className="page">
+        <TopBar back={back} />
+        {error ? <p className="error-text">{error}</p> : <Skeleton rows={3} />}
+      </div>
     );
   }
 
@@ -32,30 +34,41 @@ export function ProjectPage({ id }: { id: string }) {
   ].filter(Boolean);
 
   return (
-    <>
-      <BackBar fallback="#/" label="Home" action={gear} />
+    <div className="page">
+      <TopBar back={back} actions={gear} />
+      <Crumb {...back} />
+      <PageTitle
+        className="project-title"
+        icon={<ProjectIcon project={project} size={52} />}
+        title={project.name}
+        meta={
+          <>
+            <p className="mono-meta one-line">{shortPath(project.path)}</p>
+            <p className="facts-line">
+              {facts.map((f) => (
+                <span key={f}>{f}</span>
+              ))}
+            </p>
+          </>
+        }
+        actions={
+          <>
+            <a href={`#/p/${id}/settings`} className="btn btn-ghost">
+              <Settings size={18} /> Settings
+            </a>
+            <a href={`#/p/${id}/new`} className="btn btn-primary">
+              <SquarePen size={18} /> New chat
+            </a>
+          </>
+        }
+      />
 
-      <header className="project-hero">
-        <ProjectIcon project={project} size={52} />
-        <div className="project-hero-text">
-          <h1>{project.name}</h1>
-          <p className="mono-meta one-line">{shortPath(project.path)}</p>
-          <p className="hero-facts">
-            {facts.map((f) => (
-              <span key={f}>{f}</span>
-            ))}
-          </p>
-        </div>
-      </header>
-
-      <div className="pad">
-        <a href={`#/p/${id}/new`} className="btn btn-primary btn-block">
-          <Plus size={20} strokeWidth={2.4} /> New chat
-        </a>
-      </div>
+      <a href={`#/p/${id}/new`} className="btn btn-primary btn-block phone-only">
+        <SquarePen size={19} /> New chat
+      </a>
 
       {s && s.exists && !s.aiReady && !project.general && (
-        <p className="pad tip">
+        <p className="tip">
           Agents do better with a CLAUDE.md. Try a chat like: “Read this repo and write a CLAUDE.md covering what it is, how to run
           it, and the conventions to follow.”
         </p>
@@ -81,6 +94,6 @@ export function ProjectPage({ id }: { id: string }) {
           <Empty icon={<MessageSquare size={24} />} title="No chats yet" />
         )}
       </Group>
-    </>
+    </div>
   );
 }

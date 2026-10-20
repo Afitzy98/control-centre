@@ -51,6 +51,11 @@ db.exec(`
     created_at INTEGER NOT NULL,
     PRIMARY KEY (run_id, seq)
   );
+
+  CREATE TABLE IF NOT EXISTS kv (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
 `);
 
 // A chat is a first run and its follow-ups; chat_id is the first run's id. Databases from

@@ -35,5 +35,8 @@ Use Conventional Commits (`feat:`, `fix:`, `chore:`, `docs:`, `refactor:`, `ci:`
 ## Conventions
 
 - Keep the server bound to 127.0.0.1. Permission modes: auto (default), full (bypassPermissions), edits, ask, readonly.
-- UI: native-feeling grouped lists, large Bricolage titles, coloured project monograms. Amber is reserved for "needs your approval"; violet is the accent. Copy is plain, sentence case, says what happens.
-- Mobile first: test at 390px wide; tap targets at least 44px.
+- UI: a persistent sidebar on desktop (≥ 900px, collapsible, remembered in localStorage) that becomes a drawer on a phone, opened from the top bar; content in a centred ~736px column; grouped lists, large Bricolage titles, gradient project monograms. Copy is plain, sentence case, says what happens.
+- Colour (tokens at the top of `web/src/styles.css`, dark and light): a tinted near-black base (`#0b0a12`); violet accent (`--accent`) with a violet-to-pink gradient (`--grad`) for the logo, the send button, primary buttons and the active nav marker; green for done, red for failures and usage near its limit. Amber is reserved for "needs your approval": nothing else may use it, and the approval sheet stays the loudest thing on screen. Monogram hues skip the amber-to-olive band.
+- Logo: `Logo.tsx`, `web/public/icon.svg` and `apple-touch-icon.png` (180×180, full bleed, rendered from the SVG) are the same drawing; change them together.
+- Usage pills read `/api/usage`, the latest `rate_limit_event` Claude Code sent during a run; API-key logins get none and the pills hide.
+- Mobile first: test at 390px wide with no horizontal scroll; tap targets at least 44px (hover styles only under `(hover: hover)`).

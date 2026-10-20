@@ -56,11 +56,12 @@ export function shortPath(p: string, base?: string): string {
   return p.replace(/^\/Users\/[^/]+/, '~').replace(/^\/home\/[^/]+/, '~');
 }
 
-/** A stable hue per project name, used for its monogram tile. */
+/** A stable hue per project name for its monogram tile: anywhere on the wheel except the
+ * amber-to-olive band (40 to 115), since amber means "needs you". */
 export function hueFor(name: string): number {
-  let h = 0;
-  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360;
-  return h;
+  let h = 2166136261;
+  for (const ch of name) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  return (115 + ((h >>> 0) % 285)) % 360;
 }
 
 export function initials(name: string): string {

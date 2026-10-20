@@ -1,4 +1,4 @@
-import { Bot, FilePen, FilePlus, FileText, FolderSearch, Globe, ListChecks, Search, Terminal, Wrench, type LucideIcon } from 'lucide-react';
+import { Check, ChevronRight, CircleCheck, LoaderCircle, Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import { api } from './api';
 import { Markdown } from './components';
@@ -94,58 +94,49 @@ export function buildTranscript(events: RunEvent[]) {
   return { blocks, pendingApprovals };
 }
 
-const TOOL_ICON: Record<string, LucideIcon> = {
-  Read: FileText,
-  Write: FilePlus,
-  Edit: FilePen,
-  MultiEdit: FilePen,
-  NotebookEdit: FilePen,
-  Bash: Terminal,
-  Grep: Search,
-  Glob: FolderSearch,
-  WebSearch: Globe,
-  WebFetch: Globe,
-  Agent: Bot,
-  Task: Bot,
-  TodoWrite: ListChecks,
-};
-
 const DECISION_LABEL: Record<string, string> = {
   allow: 'You allowed this',
-  allow_session: 'You allowed this for the session',
+  allow_session: 'You allowed this for the run',
   deny: 'You denied this',
 };
 
-export function BlockView({ block, base }: { block: Block; base?: string }) {
+/** `live`: the run is still going, so an unanswered step is in progress rather than cut off. */
+export function BlockView({ block, base, live = false }: { block: Block; base?: string; live?: boolean }) {
   switch (block.kind) {
     case 'init':
       return null;
     case 'text':
       return <Markdown text={block.text} />;
     case 'tools':
-      return <Activity tools={block.tools} base={base} />;
+      return <Activity tools={block.tools} base={base} live={live} />;
     case 'result': {
       const d = block.data;
       const stats = [duration(d.durationMs), cost(d.costUsd), d.numTurns ? `${d.numTurns} turns` : ''].filter(Boolean);
+      if (d.isError) {
+        return (
+          <div className="callout bad">
+            <p className="callout-title">The run failed</p>
+            <p className="prewrap">{d.error ?? 'Something went wrong.'}</p>
+          </div>
+        );
+      }
       return (
-        <div className={`summary ${d.isError ? 'failed' : ''}`}>
-          <p className="summary-label">{d.isError ? 'Failed' : 'Finished'}</p>
-          {d.isError ? <p className="prewrap">{d.error ?? 'The run failed.'}</p> : null}
+        <>
           {d.showText && <Markdown text={d.result} />}
-          {stats.length > 0 && (
-            <p className="summary-stats">
-              {stats.map((s) => (
-                <span key={s}>{s}</span>
-              ))}
-            </p>
-          )}
-        </div>
+          <p className="result-line">
+            <CircleCheck size={15} aria-hidden />
+            <span>Finished</span>
+            {stats.map((s) => (
+              <span key={s}>{s}</span>
+            ))}
+          </p>
+        </>
       );
     }
     case 'error':
       return (
-        <div className="summary failed">
-          <p className="summary-label">Error</p>
+        <div className="callout bad">
+          <p className="callout-title">Error</p>
           <p className="prewrap">{block.message}</p>
         </div>
       );
@@ -154,52 +145,83 @@ export function BlockView({ block, base }: { block: Block; base?: string }) {
 
 const COLLAPSE_AFTER = 4;
 
-export function Activity({ tools, base }: { tools: ToolItem[]; base?: string }) {
+export function Activity({ tools, base, live }: { tools: ToolItem[]; base?: string; live: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const hidden = tools.length > COLLAPSE_AFTER + 1 && !expanded ? tools.length - COLLAPSE_AFTER : 0;
   // When collapsed, keep the latest calls visible: that's what you want while it works.
   const shown = hidden ? tools.slice(-COLLAPSE_AFTER) : tools;
   return (
-    <div className="activity">
+    <ol className="steps">
       {hidden > 0 && (
-        <button className="activity-more" onClick={() => setExpanded(true)}>
-          {hidden} earlier {hidden === 1 ? 'step' : 'steps'}
-        </button>
+        <li>
+          <button className="step-more" onClick={() => setExpanded(true)}>
+            <span className="step-mark">
+              <Plus size={14} strokeWidth={2.6} />
+            </span>
+            {hidden} earlier {hidden === 1 ? 'step' : 'steps'}
+          </button>
+        </li>
       )}
       {shown.map((t) => (
-        <ToolRow key={t.key} tool={t} base={base} />
+        <ToolRow key={t.key} tool={t} base={base} live={live} />
       ))}
-    </div>
+    </ol>
   );
 }
 
-export function ToolRow({ tool, base }: { tool: ToolItem; base?: string }) {
-  const Icon = TOOL_ICON[tool.name] ?? Wrench;
+/** A step in plain words: the tool's own description when it gave one, else what it did and to what. */
+function stepLabel(tool: ToolItem, base?: string) {
+  const own = tool.input?.description;
+  if (typeof own === 'string' && own.trim() && tool.name !== 'TodoWrite') return <span className="step-text">{own}</span>;
   const { verb, target } = describeTool(tool.name, tool.input, base);
-  const pending = tool.output === undefined;
   return (
-    <details className={`tool ${tool.isError ? 'failed' : ''} ${pending ? 'pending' : ''}`}>
-      <summary>
-        <Icon size={16} className="tool-icon" aria-hidden />
-        <span className="tool-verb">{verb}</span>
-        {target && <code className="tool-target">{target}</code>}
-      </summary>
-      <div className="tool-detail">
-        <ToolDetail name={tool.name} input={tool.input} base={base} />
-        {tool.decision && <p className="muted small">{DECISION_LABEL[tool.decision]}</p>}
-        {tool.output !== undefined && <pre className={`out ${tool.isError ? 'failed' : ''}`}>{tool.output || '(no output)'}</pre>}
-      </div>
-    </details>
+    <span className="step-text">
+      {verb} {target && <code>{target}</code>}
+    </span>
   );
 }
 
-/** The part of a tool call you need to judge it: the command, the diff, the file. */
-export function ToolDetail({ name, input, base }: { name: string; input: any; base?: string }) {
+export function ToolRow({ tool, base, live }: { tool: ToolItem; base?: string; live: boolean }) {
+  const denied = tool.decision === 'deny';
+  const waiting = tool.output === undefined && !!tool.approvalId && !tool.decision;
+  const state = denied || tool.isError ? 'failed' : tool.output !== undefined ? 'done' : waiting ? 'waiting' : live ? 'now' : 'cut';
+  const mark = {
+    done: <Check size={14} strokeWidth={3} />,
+    failed: <X size={14} strokeWidth={3} />,
+    now: <LoaderCircle size={15} strokeWidth={2.6} className="spin" />,
+    waiting: <span className="step-dot" />,
+    cut: <span className="step-ring" />,
+  }[state];
+  return (
+    <li>
+      <details className={`step ${state}`}>
+        <summary>
+          <span className="step-mark" aria-label={state === 'waiting' ? 'Waiting for you' : undefined}>
+            {mark}
+          </span>
+          {stepLabel(tool, base)}
+          <ChevronRight size={15} className="step-chev" aria-hidden />
+        </summary>
+        <div className="step-detail">
+          <ToolDetail name={tool.name} input={tool.input} base={base} captions={false} />
+          {tool.decision && <p className="muted small">{DECISION_LABEL[tool.decision]}</p>}
+          {tool.output !== undefined && <pre className={`out ${tool.isError ? 'failed' : ''}`}>{tool.output || '(no output)'}</pre>}
+        </div>
+      </details>
+    </li>
+  );
+}
+
+/**
+ * The part of a tool call you need to judge it: the command, the diff, the file. Without
+ * captions when the step's own line already says what and where.
+ */
+export function ToolDetail({ name, input, base, captions = true }: { name: string; input: any; base?: string; captions?: boolean }) {
   if (!input) return null;
   if (name === 'Bash') {
     return (
       <>
-        {input.description && <p className="detail-caption">{input.description}</p>}
+        {captions && input.description && <p className="detail-caption">{input.description}</p>}
         <pre className="code">{input.command}</pre>
       </>
     );
@@ -208,7 +230,7 @@ export function ToolDetail({ name, input, base }: { name: string; input: any; ba
     const edits: { old_string: string; new_string: string }[] = name === 'Edit' ? [input] : input.edits ?? [];
     return (
       <>
-        <p className="detail-caption">{shortPath(input.file_path ?? '', base)}</p>
+        {captions && <p className="detail-caption">{shortPath(input.file_path ?? '', base)}</p>}
         {edits.map((ed, i) => (
           <pre className="code diff" key={i}>
             {(ed.old_string ?? '').split('\n').map((l, j) => (
@@ -231,7 +253,7 @@ export function ToolDetail({ name, input, base }: { name: string; input: any; ba
   if (name === 'Write') {
     return (
       <>
-        <p className="detail-caption">New file {shortPath(input.file_path ?? '', base)}</p>
+        {captions && <p className="detail-caption">New file {shortPath(input.file_path ?? '', base)}</p>}
         <pre className="code">{input.content}</pre>
       </>
     );

@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
-import { BackBar } from './components';
 import { AddProject } from './pages/AddProject';
 import { ChatPage, NewChatPage } from './pages/ChatPage';
 import { Home } from './pages/Home';
 import { Login } from './pages/Login';
 import { ProjectPage } from './pages/ProjectPage';
 import { ProjectSettingsPage } from './pages/ProjectSettings';
+import { ShellProvider, TopBar } from './shell';
 import type { Run } from './types';
 
 function useHashRoute(): string[] {
@@ -34,10 +34,10 @@ function RunRedirect({ id }: { id: string }) {
     );
   }, [id]);
   return (
-    <>
-      <BackBar fallback="#/" label="Home" />
-      {error && <p className="error-text pad">{error}</p>}
-    </>
+    <div className="page">
+      <TopBar back={{ href: '#/', label: 'Overview' }} />
+      {error && <p className="error-text">{error}</p>}
+    </div>
   );
 }
 
@@ -68,18 +68,17 @@ export function App() {
 
   const [section, id, sub] = route;
   let page;
-  let chat = false;
-  if (section === 'c' && id) {
-    page = <ChatPage key={id} id={id} />;
-    chat = true;
-  } else if (section === 'p' && id && sub === 'new') {
-    page = <NewChatPage key={id} projectId={id} />;
-    chat = true;
-  } else if (section === 'p' && id && sub === 'settings') page = <ProjectSettingsPage key={id} id={id} />;
+  if (section === 'c' && id) page = <ChatPage key={id} id={id} />;
+  else if (section === 'p' && id && sub === 'new') page = <NewChatPage key={id} projectId={id} />;
+  else if (section === 'p' && id && sub === 'settings') page = <ProjectSettingsPage key={id} id={id} />;
   else if (section === 'p' && id) page = <ProjectPage key={id} id={id} />;
   else if (section === 'r' && id) page = <RunRedirect key={id} id={id} />;
   else if (section === 'add') page = <AddProject />;
   else page = <Home />;
 
-  return <div className={`shell ${chat ? 'flush' : ''}`}>{page}</div>;
+  return (
+    <ShellProvider route={route}>
+      <main className="main">{page}</main>
+    </ShellProvider>
+  );
 }

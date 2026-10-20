@@ -4,6 +4,7 @@ import type { AgentQuery, StartAgent } from './agent.js';
 import { config } from './config.js';
 import { db } from './db.js';
 import { ValidationError, type Profile, type Project } from './projects.js';
+import { recordRateLimit } from './usage.js';
 
 export type RunStatus = 'running' | 'waiting' | 'done' | 'error' | 'stopped' | 'interrupted';
 
@@ -442,6 +443,10 @@ export class RunManager {
         }
         break;
       }
+
+      case 'rate_limit_event':
+        recordRateLimit(m.rate_limit_info);
+        break;
 
       case 'result': {
         const isError = Boolean(m.is_error) || m.subtype !== 'success';

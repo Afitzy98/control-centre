@@ -18,6 +18,7 @@ import {
   updateProject,
 } from './projects.js';
 import { RunManager, type ApprovalDecision, type ChatEvent, type RunEvent } from './runs.js';
+import { readUsage } from './usage.js';
 
 ensureGeneralProject();
 
@@ -48,6 +49,11 @@ app.get('/api/meta', (_req, res) => {
     maxConcurrentRuns: config.maxConcurrentRuns,
     auth: process.env.ANTHROPIC_API_KEY ? 'api-key' : 'claude-login',
   });
+});
+
+// The Claude subscription's session and weekly use, as the latest run reported it.
+app.get('/api/usage', (_req, res) => {
+  res.json({ windows: readUsage(), now: Date.now() });
 });
 
 app.get('/api/projects', async (_req, res) => {

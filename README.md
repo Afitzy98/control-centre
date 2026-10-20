@@ -115,13 +115,17 @@ server/src/
   runs.ts         run manager: starts agents, maps SDK messages to events, approvals, stop
   projects.ts     project registry, folder discovery, git status
   auth.ts         Tailscale identity, optional token login and Bearer header
-  db.ts           SQLite schema (projects, runs, events)
+  db.ts           SQLite schema (projects, runs, events, kv)
+  usage.ts        the subscription's session and weekly use, from each run's rate_limit_event
   agent.ts        SDK entry point (fake-agent.ts when FAKE_AGENT=1)
 web/src/
+  shell.tsx       sidebar (a drawer on a phone), phone top bar, shared project and live-run data
   pages/          Home, ProjectPage, ProjectSettings, ChatPage (and new chat), AddProject
-  transcript.tsx  turns a run's events into text, tool calls, approvals and the result
-  Composer.tsx    the message box: dictation, send, permission mode, model
-  components.tsx  lists, monograms, status icons, markdown rendering
+  transcript.tsx  turns a run's events into text, tool steps, approvals and the result
+  Composer.tsx    the message box: dictation, send or stop, permission mode, model
+  Usage.tsx       session and weekly usage pills under the composer
+  Logo.tsx        the logo tile, same drawing as public/icon.svg
+  components.tsx  lists, monograms, status icons, select pills, markdown rendering
 scripts/service.sh  launchd install and management
 ```
 
@@ -152,7 +156,7 @@ curl -X POST .../api/runs/<runId>/approvals/<approvalId> -H "Authorization: Bear
   -H 'Content-Type: application/json' -d '{"decision":"allow"}'
 ```
 
-Other endpoints: `GET /api/projects`, `POST /api/projects {path}`, `GET /api/projects/:id` (with its chats), `GET /api/chats/:id` (its runs), `GET /api/runs` (`?projectId=`, `?live=1`), `GET /api/runs/:id`, `POST /api/runs/:id/stop`.
+Other endpoints: `GET /api/projects`, `POST /api/projects {path}`, `GET /api/projects/:id` (with its chats), `GET /api/chats/:id` (its runs), `GET /api/runs` (`?projectId=`, `?live=1`), `GET /api/runs/:id`, `POST /api/runs/:id/stop`, `GET /api/usage` (the subscription's session and weekly use, as the latest run reported it).
 
 ## Ideas for next steps
 

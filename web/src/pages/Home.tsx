@@ -1,38 +1,59 @@
-import { FolderOpen, Plus } from 'lucide-react';
-import { usePolled } from '../api';
-import { Chevron, Empty, Group, LargeTitle, Monogram, ProjectIcon, Skeleton, StatusIcon } from '../components';
-import type { Project, Run } from '../types';
+import { FolderPlus, FolderOpen, Plus, SquarePen } from 'lucide-react';
+import { Chevron, Empty, Group, Monogram, PageTitle, ProjectIcon, Skeleton, StatusIcon } from '../components';
+import { TopBar, useShell } from '../shell';
+import type { Project } from '../types';
 import { shortPath, timeAgo } from '../util';
 
 export function Home() {
-  const { data: projects, error } = usePolled<Project[]>('/projects', 4000);
-  const { data: live } = usePolled<Run[]>('/runs?live=1', 3000);
+  const { projects, projectsError: error, live } = useShell();
 
   const waiting = live?.filter((r) => r.status === 'waiting') ?? [];
   const working = live?.filter((r) => r.status === 'running') ?? [];
   const subtitle = !live
-    ? undefined
-    : [working.length ? `${working.length} working` : null, waiting.length ? `${waiting.length} needs you` : null]
+    ? ' '
+    : [working.length ? `${working.length} working` : null, waiting.length ? `${waiting.length} ${waiting.length === 1 ? 'needs' : 'need'} you` : null]
         .filter(Boolean)
-        .join(', ') || 'Nothing running';
+        .join(' · ') || 'Nothing running';
 
   const general = projects?.find((p) => p.general);
   const others = (projects ?? [])
     .filter((p) => !p.general)
     .sort((a, b) => (b.latestChat?.updated_at ?? b.created_at) - (a.latestChat?.updated_at ?? a.created_at));
+  const newChat = general && `#/p/${general.id}/new`;
 
   return (
-    <>
-      <LargeTitle
-        title="Control centre"
-        subtitle={subtitle}
-        action={
-          <a href="#/add" className="icon-btn filled" aria-label="Add project">
-            <Plus size={22} />
-          </a>
+    <div className="page">
+      <TopBar
+        actions={
+          newChat && (
+            <a href={newChat} className="icon-btn" aria-label="New chat">
+              <SquarePen size={21} />
+            </a>
+          )
         }
       />
-      {error && <p className="error-text pad">{error}</p>}
+      <PageTitle
+        title="Overview"
+        meta={
+          <span className="status-line">
+            {working.length > 0 && <span className="live-dot" aria-hidden />}
+            {subtitle}
+          </span>
+        }
+        actions={
+          <>
+            <a href="#/add" className="btn btn-ghost">
+              <FolderPlus size={18} /> Add project
+            </a>
+            {newChat && (
+              <a href={newChat} className="btn btn-primary">
+                <SquarePen size={18} /> New chat
+              </a>
+            )}
+          </>
+        }
+      />
+      {error && <p className="error-text">{error}</p>}
 
       {waiting.length > 0 && (
         <Group title="Needs you" tone="amber">
@@ -44,7 +65,7 @@ export function Home() {
                 <p className="cell-title clamp-2">{r.prompt}</p>
               </div>
               <div className="cell-trail">
-                <Chevron />
+                <span className="pill-waiting">Review</span>
               </div>
             </a>
           ))}
@@ -64,7 +85,19 @@ export function Home() {
       {projects && (
         <Group title="Projects">
           {others.length ? (
-            others.map((p) => <ProjectRow key={p.id} project={p} />)
+            <>
+              {others.map((p) => (
+                <ProjectRow key={p.id} project={p} />
+              ))}
+              <a href="#/add" className="cell cell-add">
+                <span className="add-tile">
+                  <Plus size={20} strokeWidth={2.4} />
+                </span>
+                <div className="cell-body">
+                  <p className="cell-title">Add project</p>
+                </div>
+              </a>
+            </>
           ) : (
             <Empty icon={<FolderOpen size={28} />} title="No projects yet">
               <p>Add a folder on your Mac to chat with an agent about it.</p>
@@ -75,7 +108,7 @@ export function Home() {
           )}
         </Group>
       )}
-    </>
+    </div>
   );
 }
 

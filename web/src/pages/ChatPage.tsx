@@ -1,11 +1,11 @@
-import { MessageSquare, Square } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, usePolled } from '../api';
-import { BackBar, Empty, Skeleton } from '../components';
+import { ProjectIcon, SelectPill, Skeleton } from '../components';
 import { Composer } from '../Composer';
+import { Crumb, TopBar, useShell } from '../shell';
 import { ApprovalSheet, BlockView, buildTranscript } from '../transcript';
 import type { Chat, ChatEvent, Project, Run, RunStatus } from '../types';
-import { isLive, STATUS_LABEL } from '../util';
+import { isLive, PROFILE_LABEL, STATUS_LABEL, timeAgo } from '../util';
 
 /** Every event in the chat, live. The stream stays open because follow-ups join it. */
 function useChatEvents(id: string) {
@@ -29,7 +29,7 @@ function useChatEvents(id: string) {
  * Keeps the page scrolled to the bottom while you're near it: on open, and as output arrives.
  * Scrolling up to read stops it; `follow()` turns it back on.
  */
-function useStickToBottom(deps: unknown[], live: boolean) {
+function useStickToBottom(deps: unknown[]) {
   const stick = useRef(true);
   const toBottom = () => window.scrollTo(0, document.documentElement.scrollHeight);
 
@@ -45,13 +45,13 @@ function useStickToBottom(deps: unknown[], live: boolean) {
     if (stick.current) toBottom();
   }, deps);
 
-  // Content can also grow without new events (fonts, the dock changing), so follow size while live.
+  // Content can also grow without new events (fonts, the usage pills arriving, the dock
+  // changing), so keep following size while you're at the bottom.
   useEffect(() => {
-    if (!live) return;
     const observer = new ResizeObserver(() => stick.current && toBottom());
     observer.observe(document.body);
     return () => observer.disconnect();
-  }, [live]);
+  }, []);
 
   return () => {
     stick.current = true;
@@ -90,60 +90,90 @@ export function ChatPage({ id }: { id: string }) {
   const pending = active ? last.pendingApprovals[0] : undefined;
   const lastRun = chat?.runs[chat.runs.length - 1];
 
-  const follow = useStickToBottom([events.length, pending?.approvalId, active], active);
+  const follow = useStickToBottom([events.length, pending?.approvalId, active]);
+
+  const { noteChat } = useShell();
+  useEffect(() => {
+    if (chat) noteChat(chat.id, chat.project_id);
+  }, [chat?.id, chat?.project_id]);
+
+  const back = chat ? { href: `#/p/${chat.project_id}`, label: chat.project_name } : { href: '#/', label: 'Overview' };
 
   if (error) {
     return (
-      <>
-        <BackBar fallback="#/" label="Home" />
-        <p className="error-text pad">{error}</p>
-      </>
+      <div className="page">
+        <TopBar back={back} />
+        <p className="error-text">{error}</p>
+      </div>
     );
   }
 
   const base = chat?.project_path;
+  const first = chat?.runs[0];
+  const title = first?.prompt ?? (events.find((e) => e.type === 'prompt')?.data.prompt as string | undefined) ?? '';
+  const started = first && `Started ${timeAgo(first.created_at).replace(/^now$/, 'just now')}`;
 
   return (
     <div className="chat">
-      <BackBar fallback={chat ? `#/p/${chat.project_id}` : '#/'} label={chat?.project_name ?? 'Back'} />
+      <TopBar back={back} title={title} subtitle={chat && [chat.project_name, started].join(' · ')} />
 
       <div className="thread">
+        <header className="chat-head">
+          <Crumb {...back} />
+          <h1 className="clamp-2">{title}</h1>
+          {chat && lastRun && (
+            <p className="page-meta">
+              {chat.project_name} · {started} · {PROFILE_LABEL[lastRun.profile].name}
+            </p>
+          )}
+        </header>
+
         {!events.length && <Skeleton rows={2} />}
         {turns.map((run) => {
           const prompt = run.events.find((e) => e.type === 'prompt')?.data.prompt as string | undefined;
           const info = chat?.runs.find((r) => r.id === run.runId);
           const status = statusOf(run.events, info);
-          const cutOff = !(run === last && active) && (status === 'stopped' || status === 'interrupted');
+          const live = run === last && active;
+          const cutOff = !live && (status === 'stopped' || status === 'interrupted');
           return (
             <section className="turn" key={run.runId}>
               {prompt && <p className="bubble">{prompt}</p>}
               {run.blocks.map((block) => (
-                <BlockView key={block.key} block={block} base={base} />
+                <BlockView key={block.key} block={block} base={base} live={live} />
               ))}
               {cutOff && <p className="turn-note">{STATUS_LABEL[status!]}</p>}
             </section>
           );
         })}
-        {active && !pending && (
-          <div className="typing" aria-live="polite" aria-label="Working">
-            <span />
-            <span />
-            <span />
-          </div>
+        {active && (
+          <p className={`working ${pending ? 'waiting' : ''}`} aria-live="polite">
+            {pending ? (
+              'Waiting for you'
+            ) : (
+              <>
+                <span className="dots" aria-hidden>
+                  <i />
+                  <i />
+                  <i />
+                </span>
+                Working…
+              </>
+            )}
+          </p>
         )}
       </div>
 
       <div className="dock">
         {pending ? (
           <ApprovalSheet runId={last.runId} approval={pending} base={base} pendingCount={last.pendingApprovals.length} />
-        ) : active ? (
-          <WorkingBar runId={last.runId} />
         ) : chat && lastRun ? (
           <Composer
             key={lastRun.id}
             profile={lastRun.profile}
             model={lastRun.model}
-            placeholder="Reply"
+            placeholder="Reply, or ask for something else"
+            working={active}
+            onStop={() => api(`/runs/${last.runId}/stop`, { method: 'POST' })}
             onSend={async ({ prompt, profile, model }) => {
               await api<Run>('/runs', { body: { projectId: chat.project_id, chatId: id, prompt, profile, model } });
               follow();
@@ -164,38 +194,42 @@ function statusOf(events: ChatEvent[], info?: Run & { active: boolean }): RunSta
   return info?.status;
 }
 
-function WorkingBar({ runId }: { runId: string }) {
-  const [stopping, setStopping] = useState(false);
-  return (
-    <div className="workingbar">
-      <span className="workingbar-label">{stopping ? 'Stopping…' : 'Agent is working'}</span>
-      <button
-        className="btn btn-small btn-stop"
-        disabled={stopping}
-        onClick={async () => {
-          setStopping(true);
-          await api(`/runs/${runId}/stop`, { method: 'POST' }).catch(() => setStopping(false));
-        }}
-      >
-        <Square size={12} fill="currentColor" /> Stop
-      </button>
-    </div>
-  );
-}
-
 /** A chat with no messages yet. Sending starts it and swaps this screen for the chat. */
+const SUGGESTIONS = {
+  project: ['What changed recently, and is anything half done?', 'Review the uncommitted changes', 'Run the tests and fix what fails'],
+  general: ['How much disk space is left?', 'What’s using the most memory right now?', 'Which of my repos have uncommitted work?'],
+};
+
 export function NewChatPage({ projectId }: { projectId: string }) {
   const { data: project, error } = usePolled<Project>(`/projects/${projectId}`, 0);
+  const { projects } = useShell();
+  const back = { href: `#/p/${projectId}`, label: project?.name ?? 'Project' };
 
   return (
     <div className="chat">
-      <BackBar fallback={`#/p/${projectId}`} label={project?.name ?? 'Back'} />
+      <TopBar back={back} title="New chat" subtitle={project?.name} />
       <div className="thread">
+        <Crumb {...back} />
         {error && <p className="error-text">{error}</p>}
         {project && (
-          <Empty icon={<MessageSquare size={28} />} title={`New chat in ${project.name}`}>
-            <p>{project.general ? 'Ask anything, or check on something on your Mac.' : 'The agent starts in this project’s folder.'}</p>
-          </Empty>
+          <div className="new-hero">
+            <ProjectIcon project={project} size={56} />
+            <h1>{project.general ? 'What do you need?' : 'What should the agent do?'}</h1>
+            {projects && projects.length > 1 && (
+              <SelectPill
+                label="Project"
+                className="project-pick"
+                value={projectId}
+                options={projects.map((p) => ({ value: p.id, label: p.general ? 'General' : p.name }))}
+                onChange={(next) => window.location.replace(`#/p/${next}/new`)}
+              />
+            )}
+            <p className="muted">
+              {project.general
+                ? 'Ask anything, or check on something on your Mac. The agent starts in your home folder.'
+                : 'The agent starts in this project’s folder and follows its CLAUDE.md.'}
+            </p>
+          </div>
         )}
       </div>
       <div className="dock">
@@ -203,8 +237,9 @@ export function NewChatPage({ projectId }: { projectId: string }) {
           <Composer
             profile={project.profile}
             model={project.model}
-            placeholder="What should the agent do?"
+            placeholder={project.general ? 'Ask anything' : 'Describe the task'}
             autoFocus
+            suggestions={project.general ? SUGGESTIONS.general : SUGGESTIONS.project}
             onSend={async ({ prompt, profile, model }) => {
               const run = await api<Run>('/runs', { body: { projectId, prompt, profile, model } });
               // Replace, so Back from the chat returns to the project rather than this empty screen.

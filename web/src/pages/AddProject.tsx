@@ -1,7 +1,8 @@
 import { Check, FolderOpen } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { api, usePolled } from '../api';
-import { BackBar, Empty, Group, Monogram, Skeleton } from '../components';
+import { Empty, Group, Monogram, PageTitle, Skeleton } from '../components';
+import { Crumb, TopBar } from '../shell';
 import type { DiscoveredFolder, Meta, Project } from '../types';
 import { shortPath } from '../util';
 
@@ -34,12 +35,10 @@ export function AddProject() {
   const roots = meta?.projectRoots ?? [];
 
   return (
-    <>
-      <BackBar fallback="#/" label="Home" />
-      <header className="detail-head">
-        <h1>Add project</h1>
-        <p className="muted">Any folder on your Mac. Agents start inside it.</p>
-      </header>
+    <div className="page">
+      <TopBar back={{ href: '#/', label: 'Overview' }} />
+      <Crumb href="#/" label="Overview" />
+      <PageTitle title="Add project" meta="Any folder on your Mac. Agents start inside it." />
 
       <form onSubmit={submit} className="inline-form">
         <input
@@ -56,7 +55,7 @@ export function AddProject() {
           Add
         </button>
       </form>
-      {error && <p className="error-text pad">{error}</p>}
+      {error && <p className="error-text">{error}</p>}
 
       {roots.length === 0 ? (
         <Empty icon={<FolderOpen size={28} />} title="No folders to suggest">
@@ -65,7 +64,13 @@ export function AddProject() {
       ) : !folders ? (
         <Skeleton rows={3} />
       ) : (
-        <Group title={`In ${roots.map((r) => shortPath(r)).join(' and ')}`}>
+        <Group
+          title={
+            <>
+              In <span className="path">{roots.map((r) => shortPath(r)).join(' and ')}</span>
+            </>
+          }
+        >
           {folders.length === 0 && <p className="cell muted">No folders found.</p>}
           {folders.map((f) => (
             <div key={f.path} className="cell">
@@ -91,6 +96,6 @@ export function AddProject() {
           ))}
         </Group>
       )}
-    </>
+    </div>
   );
 }

@@ -1,6 +1,8 @@
-import { ArrowUp, Mic } from 'lucide-react';
+import { ArrowUp, Cpu, Mic, ShieldCheck, Square } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { SelectPill } from './components';
 import type { Profile } from './types';
+import { UsagePills } from './Usage';
 import { MODEL_SUGGESTIONS, modelLabel, PROFILE_LABEL, PROFILES } from './util';
 
 // The Web Speech API isn't in TypeScript's DOM types yet, and Safari only has the prefixed name.
@@ -68,23 +70,42 @@ interface Props {
   model: string | null;
   placeholder: string;
   autoFocus?: boolean;
+  /** The agent is busy: you can type ahead, and Send becomes Stop. */
+  working?: boolean;
+  onStop?: () => Promise<unknown>;
+  /** Starters shown while the box is empty; tapping one fills it in. */
+  suggestions?: string[];
   /** Resolves once the message is accepted; throw to keep the text and show the error. */
   onSend: (message: { prompt: string; profile: Profile; model: string }) => Promise<void>;
 }
 
-/** The message box for new chats and follow-ups: text, dictation, send, then permissions and model. */
-export function Composer({ profile: initialProfile, model: initialModel, placeholder, autoFocus, onSend }: Props) {
+/** The message box for new chats and follow-ups: text, dictation, send or stop, then permissions, model and usage. */
+export function Composer({
+  profile: initialProfile,
+  model: initialModel,
+  placeholder,
+  autoFocus,
+  working = false,
+  onStop,
+  suggestions,
+  onSend,
+}: Props) {
   const [prompt, setPrompt] = useState('');
   const [profile, setProfile] = useState<Profile>(initialProfile);
   const [model, setModel] = useState(initialModel ?? '');
   const [busy, setBusy] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
   const dictation = useDictation(prompt, setPrompt);
 
   useEffect(() => {
-    if (autoFocus) ref.current?.focus();
+    if (autoFocus && window.matchMedia('(pointer: fine)').matches) ref.current?.focus();
   }, [autoFocus]);
+
+  useEffect(() => {
+    if (!working) setStopping(false);
+  }, [working]);
 
   // Grow with the text, up to a limit.
   useEffect(() => {
@@ -96,7 +117,7 @@ export function Composer({ profile: initialProfile, model: initialModel, placeho
 
   async function submit(e?: FormEvent) {
     e?.preventDefault();
-    if (!prompt.trim() || busy) return;
+    if (!prompt.trim() || busy || working) return;
     dictation.stop();
     setBusy(true);
     setError(null);
@@ -110,19 +131,40 @@ export function Composer({ profile: initialProfile, model: initialModel, placeho
     }
   }
 
+  async function stop() {
+    if (!onStop) return;
+    setStopping(true);
+    try {
+      await onStop();
+    } catch (err) {
+      setError((err as Error).message);
+      setStopping(false);
+    }
+  }
+
   const message = error ?? dictation.error;
+  const hint = dictation.listening ? 'Listening…' : stopping ? 'Stopping…' : working ? 'The agent is working…' : placeholder;
 
   return (
     <form className="composer" onSubmit={submit}>
       {message && <p className="error-text">{message}</p>}
-      <div className="composer-field">
+      {suggestions && !prompt && (
+        <div className="chips">
+          {suggestions.map((q) => (
+            <button key={q} type="button" className="chip" onClick={() => setPrompt(q)}>
+              {q}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className={`composer-field ${working ? 'is-working' : ''}`}>
         <textarea
           ref={ref}
           rows={1}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && void submit()}
-          placeholder={dictation.listening ? 'Listening…' : placeholder}
+          placeholder={hint}
           aria-label="Message"
         />
         {dictation.supported && (
@@ -136,32 +178,32 @@ export function Composer({ profile: initialProfile, model: initialModel, placeho
             <Mic size={20} strokeWidth={2.2} />
           </button>
         )}
-        <button className="send" disabled={!prompt.trim() || busy} aria-label="Send">
-          <ArrowUp size={20} strokeWidth={2.4} />
-        </button>
+        {working ? (
+          <button type="button" className="send stop" onClick={stop} disabled={stopping || !onStop} aria-label="Stop the agent" title="Stop the agent">
+            <Square size={14} fill="currentColor" strokeWidth={0} />
+          </button>
+        ) : (
+          <button className="send" disabled={!prompt.trim() || busy} aria-label="Send">
+            <ArrowUp size={20} strokeWidth={2.4} />
+          </button>
+        )}
       </div>
       <div className="composer-options">
-        <label className="select-pill subtle">
-          <span className="visually-hidden">Permissions</span>
-          <select value={profile} onChange={(e) => setProfile(e.target.value as Profile)}>
-            {PROFILES.map((p) => (
-              <option key={p} value={p}>
-                {PROFILE_LABEL[p].name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="select-pill subtle">
-          <span className="visually-hidden">Model</span>
-          <select value={model} onChange={(e) => setModel(e.target.value)}>
-            <option value="">Default</option>
-            {[...new Set([...MODEL_SUGGESTIONS, model].filter(Boolean))].map((m) => (
-              <option key={m} value={m}>
-                {modelLabel(m)}
-              </option>
-            ))}
-          </select>
-        </label>
+        <SelectPill
+          label="Permissions"
+          icon={<ShieldCheck size={14} aria-hidden />}
+          value={profile}
+          options={PROFILES.map((p) => ({ value: p, label: PROFILE_LABEL[p].name }))}
+          onChange={setProfile}
+        />
+        <SelectPill
+          label="Model"
+          icon={<Cpu size={14} aria-hidden />}
+          value={model}
+          options={[{ value: '', label: 'Default' }, ...[...new Set([...MODEL_SUGGESTIONS, model].filter(Boolean))].map((m) => ({ value: m, label: modelLabel(m) }))]}
+          onChange={setModel}
+        />
+        <UsagePills refreshKey={working} />
       </div>
     </form>
   );
