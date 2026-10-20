@@ -1,0 +1,284 @@
+import { existsSync, rmSync } from 'node:fs';
+import path from 'node:path';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { loadAgent } from './agent.js';
+import { login, logout, isAuthed, requireAuth } from './auth.js';
+import { RESTART_FLAG, config } from './config.js';
+import {
+  PROFILES,
+  ValidationError,
+  createProject,
+  deleteProject,
+  discoverFolders,
+  ensureGeneralProject,
+  getProject,
+  isGeneral,
+  listProjects,
+  projectStatus,
+  updateProject,
+} from './projects.js';
+import { RunManager, type ApprovalDecision, type ChatEvent, type RunEvent } from './runs.js';
+
+ensureGeneralProject();
+
+const runs = new RunManager(await loadAgent());
+const app = express();
+
+app.set('trust proxy', 'loopback'); // Tailscale Serve connects from localhost
+app.disable('x-powered-by');
+app.use(express.json({ limit: '1mb' }));
+
+// --- Public -------------------------------------------------------------------
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true });
+});
+app.get('/api/me', (req, res) => {
+  res.json({ authed: isAuthed(req), tokenLogin: Boolean(config.token) });
+});
+app.post('/api/login', login);
+app.post('/api/logout', logout);
+
+// --- Everything else needs a session ---------------------------------------------
+app.use('/api', requireAuth);
+
+app.get('/api/meta', (_req, res) => {
+  res.json({
+    profiles: PROFILES,
+    projectRoots: config.projectRoots,
+    maxConcurrentRuns: config.maxConcurrentRuns,
+    auth: process.env.ANTHROPIC_API_KEY ? 'api-key' : 'claude-login',
+  });
+});
+
+app.get('/api/projects', async (_req, res) => {
+  const live = new Map<string, 'running' | 'waiting'>();
+  for (const run of runs.list({ live: true, limit: 100 })) {
+    if (live.get(run.project_id) !== 'waiting') live.set(run.project_id, run.status as 'running' | 'waiting');
+  }
+  const projects = await Promise.all(
+    listProjects().map(async (p) => ({
+      ...p,
+      general: isGeneral(p),
+      status: await projectStatus(p.path),
+      latestChat: runs.chats(p.id, 1)[0] ?? null,
+      live: live.get(p.id) ?? null,
+    })),
+  );
+  res.json(projects);
+});
+
+app.post('/api/projects', (req, res) => {
+  res.status(201).json(createProject(req.body ?? {}));
+});
+
+app.get('/api/projects/:id', async (req, res) => {
+  const project = getProject(req.params.id);
+  if (!project) return void res.status(404).json({ error: 'Project not found' });
+  res.json({ ...project, general: isGeneral(project), status: await projectStatus(project.path), chats: runs.chats(project.id) });
+});
+
+app.patch('/api/projects/:id', (req, res) => {
+  res.json(updateProject(req.params.id, req.body ?? {}));
+});
+
+app.delete('/api/projects/:id', (req, res) => {
+  if (runs.list({ projectId: req.params.id, live: true }).length) {
+    throw new ValidationError('Stop the running agents in this project first');
+  }
+  deleteProject(req.params.id);
+  res.json({ ok: true });
+});
+
+app.get('/api/discover', (_req, res) => {
+  res.json(discoverFolders());
+});
+
+app.get('/api/runs', (req, res) => {
+  const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+  const live = req.query.live === '1' || req.query.live === 'true';
+  const names = new Map(listProjects().map((p) => [p.id, p.name]));
+  res.json(runs.list({ projectId, live }).map((r) => ({ ...r, project_name: names.get(r.project_id) ?? '?' })));
+});
+
+// Starts a run. Pass chatId to send a follow-up in an existing chat; projectId can then be left out.
+app.post('/api/runs', (req, res) => {
+  const { projectId, prompt, chatId, profile, model } = req.body ?? {};
+  if (chatId !== undefined && typeof chatId !== 'string') throw new ValidationError('chatId must be a string');
+  const chatProjectId = chatId ? runs.chatRuns(chatId)[0]?.project_id : undefined;
+  if (chatId && !chatProjectId) throw new ValidationError('Chat not found');
+  const id = typeof projectId === 'string' ? projectId : chatProjectId;
+  const project = id ? getProject(id) : undefined;
+  if (!project) throw new ValidationError('Project not found');
+  if (profile !== undefined && !PROFILES.includes(profile)) throw new ValidationError('Unknown profile');
+  const run = runs.start(project, String(prompt ?? ''), {
+    chatId: chatId || undefined,
+    profile,
+    model: typeof model === 'string' ? model : undefined,
+  });
+  res.status(201).json(run);
+});
+
+app.get('/api/runs/:id', (req, res) => {
+  const run = runs.get(req.params.id);
+  if (!run) return void res.status(404).json({ error: 'Run not found' });
+  const project = getProject(run.project_id);
+  res.json({ ...run, project_name: project?.name ?? '?', project_path: project?.path, active: runs.isActive(run.id) });
+});
+
+app.get('/api/chats/:id', (req, res) => {
+  const chatRuns = runs.chatRuns(req.params.id);
+  if (!chatRuns.length) return void res.status(404).json({ error: 'Chat not found' });
+  const project = getProject(chatRuns[0].project_id);
+  res.json({
+    id: req.params.id,
+    project_id: chatRuns[0].project_id,
+    project_name: project?.name ?? '?',
+    project_path: project?.path,
+    runs: chatRuns.map((r) => ({ ...r, active: runs.isActive(r.id) })),
+  });
+});
+
+app.post('/api/runs/:id/stop', async (req, res) => {
+  res.json({ stopped: await runs.stop(req.params.id) });
+});
+
+app.post('/api/runs/:id/approvals/:approvalId', (req, res) => {
+  const decision = req.body?.decision as ApprovalDecision;
+  if (!['allow', 'allow_session', 'deny'].includes(decision)) throw new ValidationError('Unknown decision');
+  const ok = runs.resolveApproval(req.params.id, req.params.approvalId, decision, req.body?.message);
+  if (!ok) return void res.status(409).json({ error: 'That approval is no longer pending' });
+  res.json({ ok: true });
+});
+
+function openEventStream(req: Request, res: Response): number {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  return Number(req.headers['last-event-id'] ?? req.query.after ?? 0) || 0;
+}
+
+function keepAlive(res: Response, cleanup: () => void): void {
+  const heartbeat = setInterval(() => res.write(': ping\n\n'), 15000);
+  res.on('close', () => {
+    clearInterval(heartbeat);
+    cleanup();
+  });
+}
+
+// Server-Sent Events: replays stored events, then streams live ones until the run ends.
+app.get('/api/runs/:id/events', (req, res) => {
+  const runId = req.params.id;
+  if (!runs.get(runId)) return void res.status(404).json({ error: 'Run not found' });
+
+  const after = openEventStream(req, res);
+
+  let lastSent = after;
+  const send = (event: RunEvent) => {
+    if (event.seq <= lastSent) return;
+    lastSent = event.seq;
+    res.write(`id: ${event.seq}\ndata: ${JSON.stringify(event)}\n\n`);
+    if (event.type === 'end') res.end();
+  };
+
+  // Subscribe before replaying so nothing slips through the gap; buffer until replay is done.
+  const buffered: RunEvent[] = [];
+  let replaying = true;
+  const unsubscribe = runs.subscribe(runId, (e) => (replaying ? buffered.push(e) : send(e)));
+  for (const event of runs.events(runId, after)) send(event);
+  replaying = false;
+  for (const event of buffered) send(event);
+
+  if (!unsubscribe) {
+    // Finished (or interrupted by a restart) — tell the client there is nothing more.
+    if (!res.writableEnded) {
+      res.write(`data: ${JSON.stringify({ seq: lastSent, type: 'end', data: {}, at: Date.now() })}\n\n`);
+      res.end();
+    }
+    return;
+  }
+
+  keepAlive(res, unsubscribe);
+});
+
+// Every event in a chat, in order, each with its run id. Stays open because follow-ups keep joining.
+app.get('/api/chats/:id/events', (req, res) => {
+  const chatId = req.params.id;
+  if (!runs.chatRuns(chatId).length) return void res.status(404).json({ error: 'Chat not found' });
+
+  let lastSent = openEventStream(req, res);
+  const send = (event: ChatEvent) => {
+    if (event.id <= lastSent) return;
+    lastSent = event.id;
+    res.write(`id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`);
+  };
+
+  const buffered: ChatEvent[] = [];
+  let replaying = true;
+  const unsubscribe = runs.subscribeChat(chatId, (e) => (replaying ? buffered.push(e) : send(e)));
+  for (const event of runs.chatEvents(chatId, lastSent)) send(event);
+  replaying = false;
+  for (const event of buffered) send(event);
+
+  keepAlive(res, unsubscribe);
+});
+
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'Not found' });
+});
+
+// --- Web UI ---------------------------------------------------------------------
+if (existsSync(config.webDir)) {
+  // Hashed assets can be cached forever; index.html must not be, so a deploy shows up on the next load.
+  app.use(
+    express.static(config.webDir, {
+      index: 'index.html',
+      setHeaders: (res, file) => {
+        res.setHeader('Cache-Control', file.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache');
+      },
+    }),
+  );
+  app.get('/{*splat}', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(path.join(config.webDir, 'index.html'));
+  });
+} else {
+  app.get('/', (_req, res) => {
+    res.type('text').send('Web UI not built yet. Run `npm run build`, or use `npm run dev` for development.');
+  });
+}
+
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  if (err instanceof ValidationError) return void res.status(400).json({ error: err.message });
+  console.error(err);
+  res.status(500).json({ error: err instanceof Error ? err.message : 'Server error' });
+});
+
+const server = app.listen(config.port, config.host, (err?: Error) => {
+  if (err) {
+    console.error(`Could not listen on ${config.host}:${config.port}: ${err.message}`);
+    process.exit(1);
+  }
+  console.log(`Control centre listening on http://${config.host}:${config.port}`);
+});
+
+// A deploy asks for a restart; wait until no agent is running (often the one that deployed),
+// then exit and let launchd start the new build.
+rmSync(RESTART_FLAG, { force: true });
+setInterval(() => {
+  if (!existsSync(RESTART_FLAG) || runs.activeCount > 0) return;
+  rmSync(RESTART_FLAG, { force: true });
+  console.log('Restart requested by a deploy, exiting so launchd starts the new build');
+  server.close();
+  process.exit(0);
+}, 2000).unref();
+
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.on(signal, () => {
+    console.log(`${signal} received, shutting down`);
+    server.close();
+    process.exit(0);
+  });
+}

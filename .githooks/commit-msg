@@ -1,0 +1,4 @@
+#!/bin/sh
+# Rejects commit messages that aren't Conventional Commits (feat:, fix:, chore:, …).
+# semantic-release reads these to decide the next version.
+exec npx --no -- commitlint --edit "$1"

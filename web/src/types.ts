@@ -1,0 +1,93 @@
+export type Profile = 'auto' | 'full' | 'edits' | 'ask' | 'readonly';
+export type RunStatus = 'running' | 'waiting' | 'done' | 'error' | 'stopped' | 'interrupted';
+
+export interface ProjectStatus {
+  exists: boolean;
+  aiReady: boolean;
+  git: { branch: string; changes: number } | null;
+}
+
+export interface Run {
+  id: string;
+  project_id: string;
+  chat_id: string;
+  project_name?: string;
+  project_path?: string;
+  session_id: string | null;
+  resumed_from: string | null;
+  prompt: string;
+  profile: Profile;
+  model: string | null;
+  status: RunStatus;
+  result: string | null;
+  error: string | null;
+  cost_usd: number | null;
+  duration_ms: number | null;
+  num_turns: number | null;
+  created_at: number;
+  finished_at: number | null;
+  active?: boolean;
+}
+
+export interface ChatSummary {
+  id: string;
+  title: string;
+  status: RunStatus;
+  preview: string | null;
+  turns: number;
+  cost_usd: number | null;
+  updated_at: number;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  path: string;
+  description: string;
+  profile: Profile;
+  model: string | null;
+  created_at: number;
+  general: boolean;
+  status?: ProjectStatus;
+  /** In the project list: the most recently active chat and whether a run is live. */
+  latestChat?: ChatSummary | null;
+  live?: 'running' | 'waiting' | null;
+  /** On the project page. */
+  chats?: ChatSummary[];
+}
+
+export interface Chat {
+  id: string;
+  project_id: string;
+  project_name: string;
+  project_path?: string;
+  runs: (Run & { active: boolean })[];
+}
+
+export interface DiscoveredFolder {
+  name: string;
+  path: string;
+  root: string;
+  aiReady: boolean;
+  isGit: boolean;
+  added: boolean;
+}
+
+export interface Meta {
+  profiles: Profile[];
+  projectRoots: string[];
+  maxConcurrentRuns: number;
+  auth: 'api-key' | 'claude-login';
+}
+
+export interface RunEvent {
+  id: number;
+  seq: number;
+  type: string;
+  data: any;
+  at: number;
+}
+
+export interface ChatEvent extends RunEvent {
+  runId: string;
+}
