@@ -22,7 +22,8 @@ import {
   updateProject,
 } from './projects.js';
 import { RunManager, type ApprovalDecision, type ChatEvent, type RunEvent, type TransientEvent } from './runs.js';
-import { synthesize, voiceReady, VOICES, warm } from './tts.js';
+import { sttAvailable, transcribe, warmStt } from './stt.js';
+import { synthesize, voiceEngine, voiceReady, VOICES, warm } from './tts.js';
 import { checkImages, IMAGE_TYPES, saveUpload, uploadFile } from './uploads.js';
 import { readUsage } from './usage.js';
 
@@ -351,13 +352,31 @@ app.get('/api/uploads/:id', (req, res) => {
 // --- Voice calls: natural speech made on this Mac -------------------------------------
 
 app.get('/api/voices', (_req, res) => {
-  res.json({ voices: VOICES, ready: voiceReady() });
+  // stt: whether calls can send their audio here for Whisper, rather than use the browser's recognizer.
+  res.json({ voices: VOICES, ready: voiceReady(), engine: voiceEngine(), stt: sttAvailable() });
 });
 
 // A call is starting: load the voice model now, so the first reply isn't kept waiting.
 app.post('/api/voices/warm', (_req, res) => {
   warm();
+  if (sttAvailable()) warmStt().catch((err) => console.error(`Whisper: ${err.message}`));
   res.json({ ready: voiceReady() });
+});
+
+// A call is on in this chat (sent every 20 s), or has ended: its run stays open between turns while it's on.
+app.post('/api/chats/:id/call', (req, res) => {
+  runs.markCall(req.params.id, req.body?.on !== false);
+  res.json({ ok: true });
+});
+
+// What you said on a call: a 16 kHz mono WAV in, the words out.
+app.post('/api/transcribe', express.raw({ type: 'audio/wav', limit: '4mb' }), async (req, res) => {
+  if (!Buffer.isBuffer(req.body) || req.body.length < 44) throw new ValidationError('Send the recording as a WAV');
+  try {
+    res.json({ text: await transcribe(req.body) });
+  } catch (err) {
+    res.status(503).json({ error: `Couldn’t transcribe that: ${(err as Error).message}` });
+  }
 });
 
 app.post('/api/speech', async (req, res) => {

@@ -13,6 +13,8 @@
 #                                 keep the Mac awake with the lid closed while it's on the
 #                                 charger, so the control centre stays reachable (asks for
 #                                 your password once: changing sleep needs admin rights)
+#   scripts/service.sh voice      set up voice calls' speech on this Mac: Whisper (whisper.cpp
+#                                 and its turbo model) to hear you, Kokoro on the GPU (MLX) to speak
 #   scripts/service.sh status     is it running, and does it answer
 #   scripts/service.sh logs       follow the logs
 set -euo pipefail
@@ -257,6 +259,30 @@ awake_status() {
   pmset -g ps | head -1 | sed 's/^Now drawing from /Power: /'
 }
 
+# Voice calls hear you with Whisper and answer with Kokoro, both on the Mac's GPU. Without this,
+# calls still work, with the phone's speech recognition and Kokoro on the CPU.
+voice_setup() {
+  local data model venv
+  data="$(data_dir)"
+  model="$data/models/whisper/ggml-large-v3-turbo-q5_0.bin"
+  venv="$data/voice-venv"
+  command -v brew >/dev/null || { echo "Needs Homebrew: https://brew.sh"; exit 1; }
+  command -v whisper-server >/dev/null || brew install whisper-cpp
+  if [[ ! -f "$model" ]]; then
+    echo "Downloading the Whisper model (about 550 MB)…"
+    mkdir -p "$(dirname "$model")"
+    curl -fL --progress-bar -o "$model.part" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
+    mv "$model.part" "$model"
+  fi
+  command -v uv >/dev/null || brew install uv
+  [[ -x "$venv/bin/python" ]] || uv venv -q --python 3.12 "$venv"
+  VIRTUAL_ENV="$venv" uv pip install -q mlx-audio "misaki[en]"
+  echo "Loading Kokoro once (downloads its voices the first time)…"
+  echo '{"id":1,"text":"Ready.","voice":"af_heart"}' |
+    HF_HOME="$data/models/hf" VIRTUAL_ENV="$venv" PATH="$venv/bin:$PATH" "$venv/bin/python" "$APP_DIR/server/voice/kokoro_mlx.py" >/dev/null
+  echo "Voice is set up: calls hear you with Whisper and speak with Kokoro on the GPU."
+}
+
 say() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }
 
 # Deploy the newest v* tag if it isn't live yet. Never touches uncommitted work: if main has
@@ -373,6 +399,9 @@ EOF
       status | "") awake_status ;;
       *) echo "Usage: scripts/service.sh awake on|off|status"; exit 1 ;;
     esac
+    ;;
+  voice)
+    voice_setup
     ;;
   status)
     launchctl print "$DOMAIN/$LABEL" 2>/dev/null | grep -E '^\s*(state|pid|last exit code)' || echo "Not installed."

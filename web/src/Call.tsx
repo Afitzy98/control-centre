@@ -2,6 +2,7 @@ import { AudioLines, Mic, MicOff, PhoneOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { Dots, SelectPill, syncAnimations } from './components';
+import { listen, type Listening } from './mic';
 import type { Draft } from './pages/ChatPage';
 import {
   DEVICE_VOICE,
@@ -76,6 +77,8 @@ interface Props {
   carried?: boolean;
   /** Who you're talking to: the chat's title, or the project's name. */
   title?: string;
+  /** The chat the call is in, once there is one: the server keeps its agent ready while the call is on. */
+  chatId?: string;
   /** Sends what you said. Resolves once it's accepted. */
   onSend: (text: string) => Promise<void>;
   onEnd: () => void;
@@ -98,7 +101,7 @@ const PHASE_LABEL: Record<Phase, string> = {
  * sends what you said, reads the reply aloud as it's written, then listens again. Tap the circle
  * to send now, or to cut the agent off and talk. Approvals can be answered with a yes or a no.
  */
-export function CallBar({ events, drafts, active, pending, base, carried = false, title, onSend, onEnd }: Props) {
+export function CallBar({ events, drafts, active, pending, base, carried = false, title, chatId, onSend, onEnd }: Props) {
   const [muted, setMuted] = useState(false);
   const [listening, setListening] = useState(false);
   // A carried call has just sent its first message: wait for the agent before listening.
@@ -132,6 +135,12 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
     })(),
   );
   const settled = useRef(new Set<string>());
+  // How your words are heard: Whisper on the Mac when it's set up, else the browser's recognizer.
+  // Unknown until the server says, and nothing listens till then.
+  const stt = useRef<'whisper' | 'browser' | null>(null);
+  const [whisper, setWhisper] = useState(false);
+  // With Whisper there are no words until you pause: just whether you've started talking.
+  const [talking, setTalking] = useState(false);
   const latest = useRef({ muted, sending, active, pending, onSend });
   latest.current = { muted, sending, active, pending, onSend };
   const ended = useRef(false);
@@ -182,8 +191,20 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
   // The natural voices the Mac can make, loaded now so the first reply isn't kept waiting. A
   // server without them (an older build) leaves the device's voice.
   useEffect(() => {
-    api<{ voices: { id: string; name: string; accent: string }[] }>('/voices').then(
+    const useBrowser = () => {
+      if (stt.current) return;
+      stt.current = 'browser';
+      reconcile();
+    };
+    const fallback = setTimeout(useBrowser, 3000);
+    api<{ voices: { id: string; name: string; accent: string }[]; stt?: boolean }>('/voices').then(
       (r) => {
+        clearTimeout(fallback);
+        if (!stt.current) {
+          stt.current = r.stt && 'mediaDevices' in navigator ? 'whisper' : 'browser';
+          setWhisper(stt.current === 'whisper');
+          reconcile();
+        }
         setVoices(r.voices);
         if (speaker.current.voice !== DEVICE_VOICE && !r.voices.some((v) => v.id === speaker.current.voice)) {
           speaker.current.voice = r.voices[0]?.id ?? DEVICE_VOICE;
@@ -192,12 +213,31 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
         void api('/voices/warm', { method: 'POST' }).catch(() => {});
       },
       () => {
+        clearTimeout(fallback);
+        useBrowser();
         setVoices([]);
         speaker.current.voice = DEVICE_VOICE;
         setVoice(DEVICE_VOICE);
       },
     );
+    return () => clearTimeout(fallback);
   }, []);
+
+  // Tell the server the call is on, so it keeps this chat's agent running between turns and the
+  // next thing you say starts at once; and that it's over when you hang up or leave.
+  useEffect(() => {
+    if (!chatId) return;
+    const beat = (on: boolean) => api(`/chats/${chatId}/call`, { body: { on } }).catch(() => {});
+    void beat(true);
+    const t = setInterval(() => beat(true), 20_000);
+    const leave = () => navigator.sendBeacon?.(`/api/chats/${chatId}/call`, new Blob([JSON.stringify({ on: false })], { type: 'application/json' }));
+    window.addEventListener('pagehide', leave);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener('pagehide', leave);
+      void beat(false);
+    };
+  }, [chatId]);
 
   function chooseVoice(id: string) {
     const s = speaker.current;
@@ -210,27 +250,31 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
     s.say(id === DEVICE_VOICE ? 'This is your phone’s voice.' : `Hi, I’m ${voices?.find((v) => v.id === id)?.name ?? 'here'}.`);
   }
 
-  // While the agent talks, the circle follows its voice: it swells with each word, and the bars
+  // The circle follows whoever is talking: the agent's voice while it speaks, yours while it
+  // listens (with Whisper, which records the mic itself). It swells with the voice, and the bars
   // inside rise and fall with how loud it is now and a moment ago.
   useEffect(() => {
     const el = orbRef.current;
-    if (!speaking || !el) return;
+    const source = speaking ? () => speaker.current.level() : listening && whisper ? () => rec.current?.mic?.level() ?? 0 : null;
+    if (!source || !el) return;
     let frame = 0;
     let smooth = 0;
+    const history: number[] = [];
     const tick = () => {
-      const s = speaker.current;
-      const now = s.level();
-      smooth += (now - smooth) * (now > smooth ? 0.5 : 0.18);
+      const now = source();
+      smooth += (now - smooth) * (now > smooth ? 0.5 : 0.15);
+      history.unshift(smooth);
+      history.length = Math.min(history.length, 17);
       el.style.setProperty('--level', smooth.toFixed(3));
-      [0.06, 0.12, 0.18, 0.24].forEach((ago, i) => el.style.setProperty(`--l${i + 1}`, s.level(ago).toFixed(3)));
+      for (let i = 1; i <= 4; i++) el.style.setProperty(`--l${i}`, (history[i * 4] ?? 0).toFixed(3));
       frame = requestAnimationFrame(tick);
     };
     tick();
     return () => {
       cancelAnimationFrame(frame);
-      el.style.setProperty('--level', '0');
+      for (const v of ['--level', '--l1', '--l2', '--l3', '--l4']) el.style.setProperty(v, '0');
     };
-  }, [speaking]);
+  }, [speaking, listening, whisper]);
 
   function say(markdown: string) {
     for (const line of toSpeech(markdown)) speaker.current.say(line);
@@ -288,7 +332,7 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
    * From a tap, pass 0 so the mic starts inside the gesture, as Safari may need.
    */
   function reconcile(delay = LISTEN_DELAY_MS) {
-    if (ended.current) return;
+    if (ended.current || !stt.current) return;
     const s = latest.current;
     const want = !s.muted && !speaker.current.busy && !s.sending && (!s.active || !!s.pending || talkNow.current);
     if (want && !rec.current) startListening(delay);
@@ -302,6 +346,8 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
     setListening(false);
     setHeard('');
     speaker.current.hold(false);
+    turn?.mic?.stop();
+    setTalking(false);
     const r = turn?.r;
     if (!r) return;
     r.onresult = r.onerror = r.onend = null;
@@ -313,7 +359,73 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
   }
 
 
+  /** One turn of yours with Whisper: the phone records until you pause, and the Mac transcribes it. */
+  function startWhisper(delay: number) {
+    const turn: { r: null; mic: Listening | null; sendNow: () => void } = { r: null, mic: null, sendNow: () => {} };
+    rec.current = turn;
+    setListening(true);
+    setHeard('');
+    const begin = () => {
+      if (rec.current !== turn) return;
+      setAudioSession('play-and-record');
+      listen({
+        // Anything the agent says while you're talking waits until you've finished.
+        onStart: () => {
+          if (rec.current !== turn) return;
+          speaker.current.hold(true);
+          setTalking(true);
+        },
+        onTurn: async ({ wav }) => {
+          if (rec.current !== turn) return;
+          stopListening();
+          latest.current.sending = true;
+          setSending(true);
+          let words = '';
+          try {
+            const res = await fetch('/api/transcribe', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error ?? `Transcribing failed (${res.status})`);
+            words = String(data.text ?? '').trim();
+          } catch (err) {
+            // The Mac couldn't transcribe: carry on with the phone's own recognizer.
+            stt.current = 'browser';
+            setWhisper(false);
+            setError(`${(err as Error).message}. Using the phone’s speech recognition instead.`);
+          }
+          latest.current.sending = false;
+          setSending(false);
+          if (ended.current) return;
+          if (!words) return reconcile(0);
+          setHeard(words);
+          void finish(words);
+        },
+      }).then(
+        (mic) => {
+          if (rec.current !== turn) return mic.stop();
+          turn.mic = mic;
+          turn.sendNow = mic.sendNow;
+        },
+        (err: Error) => {
+          if (rec.current !== turn) return;
+          rec.current = null;
+          setListening(false);
+          if (err.name === 'NotAllowedError') {
+            setMuted(true);
+            latest.current.muted = true;
+            return setError(recognitionError('not-allowed'));
+          }
+          stt.current = 'browser';
+          setWhisper(false);
+          reconcile(0);
+        },
+      );
+    };
+    if (delay) window.setTimeout(begin, delay);
+    else begin();
+  }
+
   function startListening(delay = LISTEN_DELAY_MS) {
+    if (stt.current === 'whisper') return startWhisper(delay);
     const Recognition = SpeechRecognition;
     if (!Recognition) return;
     const blocked = recognitionBlocked();
@@ -437,7 +549,7 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
   function tapOrb() {
     if (muted) return unmute();
     // Send what's been heard so far, without waiting for the pause.
-    if (listening) return void (heard && rec.current?.sendNow());
+    if (listening) return void ((heard || rec.current?.mic?.speaking()) && rec.current?.sendNow());
     talkNow.current = true;
     if (speaker.current.busy) {
       speaker.current.cancel();
@@ -469,7 +581,7 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
 
   const caption =
     phase === 'listening' || phase === 'approval' || phase === 'sending'
-      ? heard || (phase === 'approval' ? 'Say yes or no, or use the buttons.' : phase === 'sending' ? '' : 'Go ahead, I’m listening.')
+      ? heard || (phase === 'approval' ? 'Say yes or no, or use the buttons.' : phase === 'sending' ? '' : talking ? 'Listening…' : 'Go ahead, I’m listening.')
       : phase === 'speaking'
         ? said
         : phase === 'thinking'
@@ -478,8 +590,8 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
 
   const hint =
     phase === 'listening'
-      ? heard
-        ? 'Pause to send, or tap the circle'
+      ? heard || talking
+        ? 'Pause when you’re done, or tap the circle'
         : 'Talk when you’re ready'
       : phase === 'speaking'
         ? 'Tap the circle to interrupt'
@@ -491,7 +603,7 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
   const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
   return (
-    <section className={`call is-${phase}`} role="dialog" aria-modal="true" aria-label="Voice call">
+    <section className={`call is-${phase} ${whisper && listening ? 'hears-you' : ''}`} role="dialog" aria-modal="true" aria-label="Voice call">
       <header className="call-top">
         {title && <p className="call-title one-line">{title}</p>}
         <p className="call-status">
@@ -516,7 +628,7 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
           <button type="button" className="call-orb" ref={syncAnimations} key={phase} onClick={tapOrb} aria-label={hint || PHASE_LABEL[phase]}>
             {phase === 'thinking' || phase === 'sending' ? (
               <Dots />
-            ) : phase === 'speaking' ? (
+            ) : phase === 'speaking' || (whisper && listening && phase !== 'muted') ? (
               // The middle bar is the voice now; the outer ones follow a beat behind.
               <span className="call-bars" aria-hidden>
                 <i style={{ ['--b' as string]: 'var(--l3)' }} />

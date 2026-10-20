@@ -16,7 +16,7 @@ let queue: Promise<unknown> = Promise.resolve();
 process.on('message', (m: { id: number; text: string; voice: Voice }) => {
   queue = queue.then(async () => {
     try {
-      const audio = await tts.generate(m.text, { voice: m.voice, speed: 1.05 });
+      const audio = await tts.generate(m.text, { voice: m.voice, speed: Number(process.env.TTS_SPEED ?? 1.05) });
       process.send?.({ id: m.id, samples: audio.audio, rate: audio.sampling_rate });
     } catch (err) {
       process.send?.({ id: m.id, error: err instanceof Error ? err.message : String(err) });

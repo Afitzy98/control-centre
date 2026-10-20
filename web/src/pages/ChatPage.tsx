@@ -247,8 +247,10 @@ export function ChatPage({ id }: { id: string }) {
         <CallBar
           events={events}
           drafts={drafts}
-          active={active}
+          // Between turns, kept ready for the call: it's your turn, not the agent's.
+          active={active && !waiting}
           pending={pending && { runId: last.runId, approval: pending }}
+          chatId={id}
           base={base}
           carried={carried}
           title={title}

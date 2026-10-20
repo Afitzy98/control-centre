@@ -6,6 +6,7 @@ import { FAST_HINT, type Effort } from './models';
 import { ModelPicker } from './ModelPicker';
 import type { Profile } from './types';
 import { UsagePills } from './Usage';
+import { unlockMic } from './mic';
 import { CAN_CALL, recognitionBlocked, recognitionError, SpeechRecognition, unlockSpeech } from './speech';
 import { PROFILE_LABEL, PROFILES } from './util';
 
@@ -332,6 +333,7 @@ export function Composer({
               if (blocked) return setError(blocked);
               dictation.stop();
               unlockSpeech();
+              unlockMic();
               onCall();
             }}
             aria-label="Start a voice call"

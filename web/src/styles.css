@@ -3203,12 +3203,24 @@ button.fast-toggle {
   border-radius: 50%;
 }
 
-.call.is-speaking .call-orb {
+.call.is-speaking .call-orb,
+.call.hears-you .call-orb {
   box-shadow: 0 0 0 calc(8px + var(--level) * 30px) var(--accent-soft), var(--glow);
 }
 
+/* Listening to you: the same, from your voice, in place of the slow breathing. */
+.call.hears-you.is-listening .call-orb,
+.call.hears-you.is-approval .call-orb {
+  animation: none;
+}
+
+.call.hears-you.is-approval .call-orb {
+  box-shadow: 0 0 0 calc(8px + var(--level) * 30px) var(--amber-soft);
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  .call.is-speaking .call-orb {
+  .call.is-speaking .call-orb,
+  .call.hears-you .call-orb {
     transform: scale(calc(1 + var(--level) * 0.08));
   }
 }

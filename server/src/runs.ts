@@ -116,6 +116,8 @@ const VOICE_NOTE = [
   'sentences, a few at a time. No markdown, headings, lists, tables, code or file paths unless they ask, and no written',
   'summary at the end; say what you did in a sentence or two. When you need information from them, ask one question at a',
   'time and wait for the answer. Before a long piece of work, say in a sentence what you are about to do.',
+  'Sound like a person: warm and relaxed, everyday words and contractions, mostly one to three short sentences.',
+  'Start with the answer, not a preamble.',
   '</voice-call>',
 ].join(' ');
 
@@ -181,6 +183,8 @@ interface ActiveRun {
   interrupted?: boolean;
   /** Its end has been recorded: by the agent finishing, or by its process going away without that. */
   finished?: boolean;
+  /** Its turn is over but a call is on in its chat: kept open, so the next thing you say starts at once. */
+  heldForCall?: boolean;
 }
 
 /**
@@ -514,6 +518,11 @@ export class RunManager {
     const message: QueuedMessage = { eventId, uuid, text: trimmed, opts };
     if (active.input.closed) active.late.push(message);
     else active.queued.push(message);
+    // Between turns, kept open for a call: it goes straight in.
+    if (active.heldForCall) {
+      active.heldForCall = false;
+      this.deliver(active);
+    }
     return { eventId };
   }
 
@@ -530,6 +539,36 @@ export class RunManager {
       }
     }
     return false;
+  }
+
+  // --- Calls ---------------------------------------------------------------------------
+  // While a call is on, its chat's run stays open between turns (heldForCall). The call screen
+  // says it's on every 20 seconds; one not heard from for 45 is taken as over.
+
+  private calls = new Map<string, number>();
+  private callSweep = setInterval(() => {
+    const now = Date.now();
+    for (const [chatId, until] of this.calls) if (until < now) this.callOver(chatId);
+  }, 10_000).unref();
+
+  private callOn(chatId: string): boolean {
+    return (this.calls.get(chatId) ?? 0) > Date.now();
+  }
+
+  /** A call in this chat is going (again), or has ended. */
+  markCall(chatId: string, on: boolean): void {
+    if (on) this.calls.set(chatId, Date.now() + 45_000);
+    else this.callOver(chatId);
+  }
+
+  private callOver(chatId: string): void {
+    this.calls.delete(chatId);
+    for (const run of this.active.values()) {
+      if (run.chatId !== chatId || !run.heldForCall) continue;
+      run.heldForCall = false;
+      run.input.close();
+      run.idleSince = Date.now();
+    }
   }
 
   /** Hands every queued message to the agent: called at turn boundaries. */
@@ -610,6 +649,8 @@ export class RunManager {
     };
     if (run.model) options.model = run.model;
     if (run.effort) options.effort = run.effort;
+    // On a call a quick answer matters more than a deep one: the agent can still dig in when asked.
+    if (active.voice) options.effort = 'low';
     // Stream output as it's written, with a summary of the model's thinking, as Claude Code shows it.
     options.includePartialMessages = true;
     if (supportsAdaptiveThinking(run.model)) options.thinking = { type: 'adaptive', display: 'summarized' };
@@ -776,6 +817,8 @@ export class RunManager {
         // closes and the run finishes. A message sent after this point becomes a follow-up run.
         // While stopping, nothing new goes in: queued messages wait for the next run instead.
         if (active.queued.length && !active.stopping) this.deliver(active);
+        // A call is on: keep Claude Code running, so the next thing said doesn't wait for it to start.
+        else if (this.callOn(active.chatId) && !active.stopping) active.heldForCall = true;
         else {
           active.input.close();
           active.idleSince = Date.now();
