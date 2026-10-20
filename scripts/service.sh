@@ -9,6 +9,10 @@
 #   scripts/service.sh update     deploy the newest release tag from GitHub, if it isn't live yet
 #   scripts/service.sh auto-update on|off
 #                                 check for new releases every 5 minutes and deploy them
+#   scripts/service.sh awake on|off|status
+#                                 keep the Mac awake with the lid closed while it's on the
+#                                 charger, so the control centre stays reachable (asks for
+#                                 your password once: changing sleep needs admin rights)
 #   scripts/service.sh status     is it running, and does it answer
 #   scripts/service.sh logs       follow the logs
 set -euo pipefail
@@ -189,6 +193,70 @@ auto_update_off() {
   echo "Auto-update is off."
 }
 
+# Lid closed, still a server: a small root LaunchDaemon turns system sleep off while the Mac is
+# on the charger and back on when it's on battery, so it never stays awake in a bag. The loop
+# lives inside the root-owned plist rather than in a script here, so nothing you can edit
+# without your password runs as root.
+AWAKE_LABEL="com.$(id -un).control-centre.awake"
+AWAKE_PLIST="/Library/LaunchDaemons/$AWAKE_LABEL.plist"
+AWAKE_LOOP='trap "pmset -a disablesleep 0; exit 0" TERM INT
+last=""
+while :; do
+  if pmset -g ps | head -1 | grep -q "AC Power"; then want=1; else want=0; fi
+  if [ "$want" != "$last" ]; then
+    pmset -a disablesleep "$want"
+    [ "$want" = 1 ] && echo "$(date "+%F %T") On the charger: staying awake with the lid closed." || echo "$(date "+%F %T") On battery: sleeping as usual."
+    last="$want"
+  fi
+  sleep 15 & wait $!
+done'
+
+awake_on() {
+  echo "This asks for your Mac password once: changing sleep settings needs admin rights."
+  local tmp
+  tmp="$(mktemp)"
+  cat > "$tmp" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$AWAKE_LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>-c</string>
+    <string>$(printf '%s' "$AWAKE_LOOP" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>/Library/Logs/control-centre-awake.log</string>
+  <key>StandardErrorPath</key><string>/Library/Logs/control-centre-awake.log</string>
+</dict>
+</plist>
+PLIST
+  sudo launchctl bootout "system/$AWAKE_LABEL" 2>/dev/null || true
+  sudo install -m 644 -o root -g wheel "$tmp" "$AWAKE_PLIST"
+  rm -f "$tmp"
+  sudo launchctl bootstrap system "$AWAKE_PLIST"
+  # Never sleep on its own while plugged in either (the screen can still turn off).
+  sudo pmset -c sleep 0
+  sleep 1
+  awake_status
+}
+
+awake_off() {
+  sudo launchctl bootout "system/$AWAKE_LABEL" 2>/dev/null || true
+  sudo rm -f "$AWAKE_PLIST"
+  sudo pmset -a disablesleep 0
+  echo "Off: the Mac sleeps when you close the lid again."
+}
+
+awake_status() {
+  if [[ -f "$AWAKE_PLIST" ]]; then echo "Lid-closed awake: on (only while on the charger)."; else echo "Lid-closed awake: off."; fi
+  if pmset -g | grep -q 'SleepDisabled[[:space:]]*1'; then echo "Right now: sleep is off, so closing the lid keeps it running."; else echo "Right now: closing the lid puts it to sleep."; fi
+  pmset -g ps | head -1 | sed 's/^Now drawing from /Power: /'
+}
+
 say() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }
 
 # Deploy the newest v* tag if it isn't live yet. Never touches uncommitted work: if main has
@@ -296,6 +364,14 @@ EOF
       on) auto_update_on ;;
       off) auto_update_off ;;
       *) echo "Usage: scripts/service.sh auto-update on|off"; exit 1 ;;
+    esac
+    ;;
+  awake)
+    case "${2:-}" in
+      on) awake_on ;;
+      off) awake_off ;;
+      status | "") awake_status ;;
+      *) echo "Usage: scripts/service.sh awake on|off|status"; exit 1 ;;
     esac
     ;;
   status)
