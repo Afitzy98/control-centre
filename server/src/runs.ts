@@ -67,6 +67,8 @@ export interface MessageOptions {
   model?: string | null;
   effort?: EffortLevel | null;
   fast?: boolean;
+  /** Said aloud on a voice call: the agent is told to answer as it would on the phone. */
+  voice?: boolean;
 }
 
 /**
@@ -98,6 +100,22 @@ interface QueuedMessage {
   text: string;
   opts: MessageOptions;
 }
+
+/**
+ * What a message spoken on a call carries to the agent ahead of its words. Only the agent sees
+ * it: the stored prompt and the chat show just what was said.
+ */
+const VOICE_NOTE = [
+  '<voice-call>',
+  'The user is on a voice call with you from the control centre. They said this aloud, through speech-to-text, so expect',
+  'misheard words. Your text replies are read aloud to them. Talk the way you would on a phone call: short, natural spoken',
+  'sentences, a few at a time. No markdown, headings, lists, tables, code or file paths unless they ask, and no written',
+  'summary at the end; say what you did in a sentence or two. When you need information from them, ask one question at a',
+  'time and wait for the answer. Before a long piece of work, say in a sentence what you are about to do.',
+  '</voice-call>',
+].join(' ');
+
+const forAgent = (text: string, voice?: boolean) => (voice ? `${VOICE_NOTE}\n\n${text}` : text);
 
 /**
  * A run's prompt stream. The SDK pulls from it for the whole run; it ends when closed, which
@@ -143,6 +161,8 @@ interface ActiveRun {
   stopping: boolean;
   listeners: Set<(event: RunEvent) => void>;
   approvals: Map<string, PendingApproval>;
+  /** The first prompt was said on a voice call. */
+  voice: boolean;
   /** The message being streamed, and its block in progress. */
   messageId?: string;
   draft: Draft | null;
@@ -341,7 +361,7 @@ export class RunManager {
   start(
     project: Project,
     prompt: string,
-    opts: { chatId?: string; profile?: Profile; model?: string | null; effort?: EffortLevel | null; fast?: boolean } = {},
+    opts: { chatId?: string; profile?: Profile; model?: string | null; effort?: EffortLevel | null; fast?: boolean; voice?: boolean } = {},
   ): Run {
     if (!prompt.trim()) throw new ValidationError('Prompt is empty');
 
@@ -394,6 +414,7 @@ export class RunManager {
       input: new InputStream(),
       queued: [],
       late: [],
+      voice: Boolean(opts.voice),
       draft: null,
       abort: new AbortController(),
       stopping: false,
@@ -417,7 +438,7 @@ export class RunManager {
     if (!active) return { run: this.start(project, trimmed, { chatId, ...opts }) };
 
     const uuid = randomUUID();
-    const eventId = this.emit(active, 'user_message', { uuid, text: trimmed, queued: true });
+    const eventId = this.emit(active, 'user_message', { uuid, text: trimmed, queued: true, voice: opts.voice || undefined });
     const message: QueuedMessage = { eventId, uuid, text: trimmed, opts };
     if (active.input.closed) active.late.push(message);
     else active.queued.push(message);
@@ -443,7 +464,7 @@ export class RunManager {
   private deliver(run: ActiveRun): void {
     if (run.input.closed || run.stopping) return;
     for (const message of run.queued.splice(0)) {
-      run.input.push(message.uuid, message.text);
+      run.input.push(message.uuid, forAgent(message.text, message.opts.voice));
       this.emit(run, 'user_message_delivered', { eventId: message.eventId });
     }
   }
@@ -714,10 +735,11 @@ export class RunManager {
       effort: run.effort,
       fast: Boolean(run.fast),
       resumedFrom: run.resumed_from,
+      voice: active.voice || undefined,
     });
     let finalStatus: RunStatus = 'done';
     try {
-      active.input.push(randomUUID(), run.prompt);
+      active.input.push(randomUUID(), forAgent(run.prompt, active.voice));
       active.query = this.startAgent(active.input, this.buildOptions(active, project, run));
       for await (const message of active.query) {
         this.handleMessage(active, run, message);

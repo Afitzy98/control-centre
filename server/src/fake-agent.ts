@@ -150,6 +150,15 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
     return summary;
   }
 
+  /** A turn on a voice call: short spoken sentences, a question back, one quick look at a file. */
+  async function* voiceTurn(said: string): AsyncGenerator<SDKMessage, string> {
+    yield* say(`Okay. You said ${said.slice(0, 80)}. Let me check one thing in the project.`);
+    yield* tool('Read', { file_path: `${cwd}/README.md` }, '# Project\n\nRun it with `npm start`.');
+    const reply = 'All right, I had a look. It starts with npm start, and nothing needs changing. What would you like to do next?';
+    yield* say(reply);
+    return reply;
+  }
+
   // Fast mode as this Mac's account reports it: asked for, but extra usage is off.
   const fastRequested = Boolean((options.settings as { fastMode?: boolean } | undefined)?.fastMode);
   const fastMode = { fast_mode_state: 'off', fast_mode_disabled_reason: fastRequested ? 'extra_usage_disabled' : 'sdk_opt_in_required' };
@@ -166,7 +175,8 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
         yield msg({ type: 'rate_limit_event', session_id: sessionId, rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', resetsAt: hours(3), unifiedWindows: { five_hour: { utilization: 0.12, resetsAt: hours(3) }, seven_day: { utilization: 0.18, resetsAt: hours(80) } } } });
       }
       await sleep(300);
-      const summary = yield* turn === 1 ? firstTurn(prompt) : laterTurn(prompt);
+      const voice = /^<voice-call>.*?<\/voice-call>\s*/s.exec(prompt);
+      const summary = yield* voice ? voiceTurn(prompt.slice(voice[0].length)) : turn === 1 ? firstTurn(prompt) : laterTurn(prompt);
       if (interrupted) return;
       yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: summary, total_cost_usd: 0.0412 * turn, duration_ms: Date.now() - started, num_turns: 6 * turn, ...fastMode });
       prompt = await nextPrompt();

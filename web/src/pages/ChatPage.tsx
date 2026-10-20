@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, usePolled } from '../api';
 import { ChevronRight } from 'lucide-react';
 import { Dots, Markdown, ProjectIcon, SelectPill, Skeleton } from '../components';
+import { CallBar, carryCall, takeCall } from '../Call';
 import { Composer } from '../Composer';
 import { modelName, useModels } from '../models';
 import { Crumb, TopBar, useShell } from '../shell';
@@ -131,6 +132,8 @@ export function ChatPage({ id }: { id: string }) {
   const [chat, setChat] = useState<Chat | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { events, drafts } = useChatEvents(id);
+  const [carried] = useState(() => takeCall(id));
+  const [calling, setCalling] = useState(carried);
 
   const turns = useMemo(() => {
     const byRun = new Map<string, ChatEvent[]>();
@@ -235,7 +238,22 @@ export function ChatPage({ id }: { id: string }) {
 
       <div className={`dock ${pending ? 'with-approval' : ''}`}>
         {pending && <ApprovalSheet runId={last.runId} approval={pending} base={base} pendingCount={last.pendingApprovals.length} />}
-        {chat && lastRun && (
+        {calling && (
+          <CallBar
+            events={events}
+            drafts={drafts}
+            active={active}
+            pending={pending && { runId: last.runId, approval: pending }}
+            base={base}
+            carried={carried}
+            onSend={async (text) => {
+              await api(`/chats/${id}/messages`, { body: { text, voice: true } });
+              follow();
+            }}
+            onEnd={() => setCalling(false)}
+          />
+        )}
+        {chat && lastRun && !calling && (
           <Composer
             key={id}
             draftKey={`cc:draft:chat:${id}`}
@@ -246,6 +264,7 @@ export function ChatPage({ id }: { id: string }) {
             placeholder={pending ? 'Add a message, then allow or deny' : active ? 'Message the agent' : 'Reply, or ask for something else'}
             working={active}
             onStop={() => api(`/runs/${last.runId}/stop`, { method: 'POST' })}
+            onCall={() => setCalling(true)}
             onSend={async ({ prompt, profile, model, effort, fast }) => {
               // Joins the running agent at its next step, or starts the chat's next run.
               try {
@@ -318,9 +337,12 @@ const SUGGESTIONS = {
   general: ['How much disk space is left?', 'What’s using the most memory right now?', 'Which of my repos have uncommitted work?'],
 };
 
+const NO_DRAFTS: ReadonlyMap<string, Draft> = new Map();
+
 export function NewChatPage({ projectId }: { projectId: string }) {
   const { data: project, error } = usePolled<Project>(`/projects/${projectId}`, 0);
   const { projects } = useShell();
+  const [calling, setCalling] = useState(false);
   const back = { href: `#/p/${projectId}`, label: project?.name ?? 'Project' };
 
   return (
@@ -351,9 +373,24 @@ export function NewChatPage({ projectId }: { projectId: string }) {
         )}
       </div>
       <div className="dock">
-        {project && (
+        {project && calling && (
+          <CallBar
+            events={[]}
+            drafts={NO_DRAFTS}
+            active={false}
+            onSend={async (text) => {
+              const run = await api<Run>('/runs', { body: { projectId, prompt: text, voice: true } });
+              // The call carries on in the new chat.
+              carryCall(run.chat_id);
+              window.location.replace(`#/c/${run.chat_id}`);
+            }}
+            onEnd={() => setCalling(false)}
+          />
+        )}
+        {project && !calling && (
           <Composer
             key={projectId}
+            onCall={() => setCalling(true)}
             draftKey={`cc:draft:new:${projectId}`}
             profile={project.profile}
             model={project.model}

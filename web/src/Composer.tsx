@@ -1,44 +1,15 @@
-import { ArrowUp, Mic, ShieldCheck, Square, X, Zap } from 'lucide-react';
+import { ArrowUp, AudioLines, Mic, ShieldCheck, Square, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { SelectPill, syncAnimations } from './components';
 import { FAST_HINT, type Effort } from './models';
 import { ModelPicker } from './ModelPicker';
 import type { Profile } from './types';
 import { UsagePills } from './Usage';
+import { CAN_CALL, recognitionBlocked, recognitionError, SpeechRecognition, unlockSpeech } from './speech';
 import { PROFILE_LABEL, PROFILES } from './util';
 
 /** A physical keyboard (a Mac, not a phone): Enter sends there, and adds a line on a phone. */
 const hasKeyboard = () => window.matchMedia('(hover: hover) and (pointer: fine)').matches;
-
-// The Web Speech API isn't in TypeScript's DOM types yet, and Safari only has the prefixed name.
-const SpeechRecognition: (new () => any) | undefined =
-  typeof window === 'undefined' ? undefined : (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-
-// iPhone browsers other than Safari expose the speech API but can't use it.
-const IOS_OTHER = typeof navigator === 'undefined' ? null : /CriOS|FxiOS|EdgiOS/.exec(navigator.userAgent)?.[0];
-const IOS_BROWSER: Record<string, string> = { CriOS: 'Chrome', FxiOS: 'Firefox', EdgiOS: 'Edge' };
-const IS_IOS = typeof navigator !== 'undefined' && /iPhone|iPad|iPod/.test(navigator.userAgent);
-
-/** What went wrong, in a sentence or two, with what to do about it. */
-function dictationError(code: string): string | null {
-  switch (code) {
-    case 'not-allowed':
-      return IS_IOS
-        ? 'Microphone permission is off for this site. In Safari: aA → Website Settings → Microphone → Allow.'
-        : 'Microphone permission is off for this site. Allow it in your browser’s site settings, then try again.';
-    case 'service-not-allowed':
-      return IS_IOS
-        ? 'Speech recognition isn’t available. Turn on Settings → General → Keyboard → Enable Dictation, and use Safari: other browsers often can’t.'
-        : 'Speech recognition isn’t available in this browser.';
-    case 'no-speech':
-    case 'aborted':
-      return null; // nothing heard, or stopped on purpose: no message needed
-    case 'network':
-      return 'Dictation needs a connection to the speech service. Try again.';
-    default:
-      return 'Dictation stopped. Tap the mic to try again.';
-  }
-}
 
 /** Dictation into a text field: the live transcript is appended to what was there when it started. */
 function useDictation(text: string, setText: (text: string) => void) {
@@ -67,10 +38,8 @@ function useDictation(text: string, setText: (text: string) => void) {
 
   function start() {
     if (!SpeechRecognition) return;
-    if (IOS_OTHER) {
-      setError(`${IOS_BROWSER[IOS_OTHER]} on iPhone can’t use speech recognition. Open this page in Safari, or use the mic key on your keyboard.`);
-      return;
-    }
+    const blocked = recognitionBlocked();
+    if (blocked) return void setError(blocked);
     stop();
     setError(null);
     const base = text;
@@ -86,7 +55,7 @@ function useDictation(text: string, setText: (text: string) => void) {
     };
     rec.onerror = (e: any) => {
       stop();
-      setError(dictationError(e.error));
+      setError(recognitionError(e.error));
     };
     rec.onend = () => {
       if (recRef.current === rec) stop();
@@ -139,6 +108,8 @@ interface Props {
   onStop?: () => Promise<unknown>;
   /** Starters shown while the box is empty; tapping one fills it in. */
   suggestions?: string[];
+  /** Starts a voice call; offered in Send's place while the box is empty. */
+  onCall?: () => void;
   /** Resolves once the message is accepted; throw to keep the text and show the error. */
   onSend: (message: { prompt: string; profile: Profile; model: string; effort: Effort | ''; fast: boolean }) => Promise<void>;
 }
@@ -155,6 +126,7 @@ export function Composer({
   working = false,
   onStop,
   suggestions,
+  onCall,
   onSend,
 }: Props) {
   const [prompt, setPrompt] = useState(() => readDraft(draftKey));
@@ -293,9 +265,27 @@ export function Composer({
             <Square size={14} fill="currentColor" strokeWidth={0} />
           </button>
         )}
-        <button className="send" disabled={!prompt.trim() || busy} aria-label={working ? 'Send to the agent' : 'Send'}>
-          <ArrowUp size={20} strokeWidth={2.4} />
-        </button>
+        {onCall && CAN_CALL && !prompt.trim() ? (
+          <button
+            type="button"
+            className="send call-start"
+            onClick={() => {
+              const blocked = recognitionBlocked();
+              if (blocked) return setError(blocked);
+              dictation.stop();
+              unlockSpeech();
+              onCall();
+            }}
+            aria-label="Start a voice call"
+            title="Start a voice call"
+          >
+            <AudioLines size={20} strokeWidth={2.4} />
+          </button>
+        ) : (
+          <button className="send" disabled={!prompt.trim() || busy} aria-label={working ? 'Send to the agent' : 'Send'}>
+            <ArrowUp size={20} strokeWidth={2.4} />
+          </button>
+        )}
       </div>
       <div className="composer-options">
         <SelectPill

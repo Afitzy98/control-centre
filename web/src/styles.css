@@ -2654,6 +2654,10 @@ pre.out.failed {
     color: var(--text);
   }
 
+  .call-btn:not(.on, .end):hover {
+    background: var(--surface-3);
+  }
+
   a.cell:hover {
     background: var(--surface-2);
   }
@@ -2904,6 +2908,203 @@ button.fast-toggle {
 
 .dock.with-approval .approval {
   max-height: 58dvh;
+}
+
+/* --- Voice call: in the dock, in the composer's place --------------------------------- */
+
+.call {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px 10px;
+  border-radius: 26px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow);
+}
+
+.call > .composer-note {
+  align-self: stretch;
+}
+
+.call-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  align-self: stretch;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.call-phase {
+  color: var(--accent-ink);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.call.is-muted .call-phase,
+.call.is-thinking .call-phase,
+.call.is-sending .call-phase {
+  color: var(--text-2);
+}
+
+.call.is-approval .call-phase {
+  color: var(--amber-text);
+}
+
+.call-clock {
+  font-variant-numeric: tabular-nums;
+}
+
+/* What you're saying, or what the agent is saying now: a few lines at most. */
+.call-caption {
+  align-self: stretch;
+  min-height: 2.8em;
+  color: var(--text-2);
+  font-size: 16px;
+  line-height: 1.4;
+  text-align: center;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.call-caption.is-you {
+  color: var(--text);
+}
+
+.call-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+}
+
+.call-btn {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.call-btn.on {
+  background: var(--text);
+  color: var(--bg);
+}
+
+.call-btn.end {
+  background: var(--text);
+  color: var(--bg);
+}
+
+.call-orb {
+  display: grid;
+  place-items: center;
+  width: 80px;
+  height: 80px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--grad);
+  color: var(--on-accent);
+  box-shadow: 0 0 0 6px var(--accent-soft), var(--glow);
+  cursor: pointer;
+}
+
+.call.is-thinking .call-orb,
+.call.is-sending .call-orb {
+  background: var(--surface-3);
+  box-shadow: 0 0 0 6px var(--accent-soft);
+}
+
+.call.is-muted .call-orb {
+  background: var(--surface-3);
+  color: var(--text-3);
+  box-shadow: none;
+}
+
+.call.is-approval .call-orb {
+  box-shadow: 0 0 0 6px var(--amber-soft);
+}
+
+/* The agent talking: four bars that rise and fall out of step. */
+.call-bars {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+}
+
+.call-bars i {
+  width: 5px;
+  height: 14px;
+  border-radius: 3px;
+  background: var(--on-accent);
+}
+
+.call-hint {
+  min-height: 1.4em;
+  color: var(--text-3);
+  font-size: 13px;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .call.is-listening .call-orb,
+  .call.is-approval .call-orb {
+    animation: call-breathe 1.6s ease-in-out infinite;
+  }
+
+  .call.is-approval .call-orb {
+    animation-name: call-breathe-amber;
+  }
+
+  .call-bars i {
+    animation: call-bar 0.9s ease-in-out infinite;
+  }
+
+  .call-bars i:nth-child(2) {
+    animation-delay: -0.3s;
+  }
+
+  .call-bars i:nth-child(3) {
+    animation-delay: -0.6s;
+  }
+
+  .call-bars i:nth-child(4) {
+    animation-delay: -0.15s;
+  }
+}
+
+@keyframes call-breathe {
+  50% {
+    box-shadow: 0 0 0 14px var(--accent-soft), var(--glow);
+  }
+}
+
+@keyframes call-breathe-amber {
+  50% {
+    box-shadow: 0 0 0 14px var(--amber-soft);
+  }
+}
+
+@keyframes call-bar {
+  0%,
+  100% {
+    height: 8px;
+  }
+  50% {
+    height: 28px;
+  }
 }
 
 /* Stop and Send side by side while the agent works. */
