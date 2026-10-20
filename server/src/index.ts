@@ -21,6 +21,7 @@ import {
   updateProject,
 } from './projects.js';
 import { RunManager, type ApprovalDecision, type ChatEvent, type RunEvent, type TransientEvent } from './runs.js';
+import { synthesize, voiceReady, VOICES, warm } from './tts.js';
 import { readUsage } from './usage.js';
 
 ensureGeneralProject();
@@ -310,6 +311,32 @@ app.get('/api/chats/:id/events', (req, res) => {
     unsubscribe();
     unsubscribeTransient();
   });
+});
+
+// --- Voice calls: natural speech made on this Mac -------------------------------------
+
+app.get('/api/voices', (_req, res) => {
+  res.json({ voices: VOICES, ready: voiceReady() });
+});
+
+// A call is starting: load the voice model now, so the first reply isn't kept waiting.
+app.post('/api/voices/warm', (_req, res) => {
+  warm();
+  res.json({ ready: voiceReady() });
+});
+
+app.post('/api/speech', async (req, res) => {
+  const { text, voice } = req.body ?? {};
+  if (typeof text !== 'string' || !text.trim()) throw new ValidationError('Nothing to say');
+  // A caller that interrupts or hangs up drops its request: skip what it was waiting for.
+  const gone = new AbortController();
+  res.on('close', () => gone.abort());
+  try {
+    const audio = await synthesize(text, typeof voice === 'string' ? voice : '', gone.signal);
+    res.set({ 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store' }).send(audio);
+  } catch (err) {
+    if (!gone.signal.aborted) res.status(503).json({ error: `The voice isn’t available: ${(err as Error).message}` });
+  }
 });
 
 app.use('/api', (_req, res) => {

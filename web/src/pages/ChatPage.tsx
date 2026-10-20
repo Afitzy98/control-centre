@@ -247,7 +247,13 @@ export function ChatPage({ id }: { id: string }) {
             base={base}
             carried={carried}
             onSend={async (text) => {
-              await api(`/chats/${id}/messages`, { body: { text, voice: true } });
+              try {
+                await api(`/chats/${id}/messages`, { body: { text, voice: true } });
+              } catch (e) {
+                // A server still on a build from before this route: reply the older way, as below.
+                if (!(e instanceof ApiError && e.status === 404 && e.message === 'Not found')) throw e;
+                await api(`/runs`, { body: { chatId: id, prompt: text, voice: true } });
+              }
               follow();
             }}
             onEnd={() => setCalling(false)}

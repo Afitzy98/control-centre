@@ -2959,6 +2959,14 @@ button.fast-toggle {
   font-variant-numeric: tabular-nums;
 }
 
+/* Who's speaking: a natural voice made on the Mac, or the phone's own. */
+.call-voice {
+  min-width: 0;
+  margin: -8px 0;
+  font-family: var(--font);
+  text-transform: none;
+}
+
 /* What you're saying, or what the agent is saying now: a few lines at most. */
 .call-caption {
   align-self: stretch;

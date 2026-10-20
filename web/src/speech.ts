@@ -44,8 +44,10 @@ export function recognitionError(code: string): string | null {
 // macOS and iOS ship joke voices alongside the real ones.
 const NOVELTY =
   /^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Good News|Jester|Organ|Superstar|Trinoids|Whisper|Wobble|Zarvox|Fred|Junior|Ralph|Kathy|Grandma|Grandpa|Rocko|Shelley|Flo|Eddy|Reed|Sandy)\b/i;
+// Women's voices on Apple devices, Chrome and Edge, preferred when no natural voice is used.
+const FEMALE = /\b(Ava|Samantha|Allison|Susan|Zoe|Karen|Moira|Tessa|Serena|Kate|Stephanie|Martha|Catherine|Fiona|Victoria|Nicky|Aria|Jenny|Sonia|Libby|Natasha|Female)\b/i;
 
-/** The most natural voice on this device for the page's language. */
+/** The most natural voice on this device for the page's language, a woman's where there's a choice. */
 export function pickVoice(): SpeechSynthesisVoice | null {
   const lang = navigator.language || 'en-US';
   const voices = speechSynthesis.getVoices().filter((v) => v.lang.replace('_', '-').startsWith(lang.slice(0, 2)) && !NOVELTY.test(v.name));
@@ -57,7 +59,7 @@ export function pickVoice(): SpeechSynthesisVoice | null {
     if (/premium/i.test(v.name)) score += 6;
     else if (/enhanced|natural|neural/i.test(v.name)) score += 5;
     else if (/google/i.test(v.name)) score += 4;
-    if (/siri/i.test(v.name)) score += 2;
+    if (FEMALE.test(v.name)) score += 2;
     if (v.default) score += 1;
     if (score > bestScore) [best, bestScore] = [v, score];
   }
@@ -70,33 +72,108 @@ export function onlyBasicVoices(): boolean {
   return IS_IOS && !!v && !/premium|enhanced|siri/i.test(v.name);
 }
 
+/** The device's own voice, instead of the natural one made on the Mac. */
+export const DEVICE_VOICE = 'device';
+const VOICE_KEY = 'cc:voice';
+export const savedVoice = (): string => localStorage.getItem(VOICE_KEY) || 'af_heart';
+export const saveVoice = (id: string): void => localStorage.setItem(VOICE_KEY, id);
+
+// A tenth of a second of silence, to unlock the call's audio element from a tap.
+function silence(): string {
+  const bytes = new Uint8Array(44 + 1600);
+  const view = new DataView(bytes.buffer);
+  const text = (at: number, s: string) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF');
+  view.setUint32(4, 36 + 1600, true);
+  text(8, 'WAVEfmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 8000, true);
+  view.setUint32(28, 16000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  text(36, 'data');
+  view.setUint32(40, 1600, true);
+  return URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+}
+
+// One audio element plays a call's natural voice. Started from the tap that opens the call, iOS
+// lets it play again later without one; and as media it still plays with the ringer on silent.
+let player: HTMLAudioElement | null = null;
+
+/** Run inside the tap that starts a call: iOS only lets a page make sound once it has from a gesture. */
+export function unlockSpeech(): void {
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(' ');
+  u.volume = 0;
+  speechSynthesis.speak(u);
+  player ??= new Audio();
+  player.src = silence();
+  player.play().catch(() => {});
+}
+
+/** A long line split into sentences, so the first can be said while the rest are being made. */
+function sentences(line: string): string[] {
+  const parts = line.split(/(?<=[.!?…]["')\]]*)\s+/);
+  const out: string[] = [];
+  for (const part of parts.map((p) => p.trim()).filter(Boolean)) {
+    if (out.length && part.length < 4) out[out.length - 1] += ` ${part}`;
+    else out.push(part);
+  }
+  return out;
+}
+
+interface Line {
+  text: string;
+  /** The natural voice's audio for it, as an object URL; null if it couldn't be made. */
+  audio?: Promise<string | null>;
+  cancel?: () => void;
+}
+
+/** How long to wait for a sentence from the Mac before saying it in the device's voice instead. */
+const SPEECH_TIMEOUT_MS = 20_000;
+
 /**
- * Reads text aloud, a sentence at a time, in order. `busy` covers what's queued as well as what's
- * being said. While held, new sentences wait (you're talking) and are said once it's released.
+ * Reads text aloud, a sentence at a time, in order: in a natural voice made on the Mac, or the
+ * device's own. Each sentence's audio is asked for as soon as it's queued, so the next is ready
+ * when the last ends. `busy` covers what's queued as well as what's being said. While held, new
+ * sentences wait (you're talking) and are said once it's released.
  */
 export class Speaker {
-  private queued = 0;
+  private lines: Line[] = [];
+  private current: Line | null = null;
   private held: string[] = [];
   private holding = false;
+  private wasBusy = false;
   private idleChecks = 0;
   private poll = 0;
-  private voice: SpeechSynthesisVoice | null = null;
-  /** Called when `busy` changes, and with each sentence as it starts. */
+  private deviceVoice: SpeechSynthesisVoice | null = null;
+  /** A natural voice id, or DEVICE_VOICE. */
+  voice = savedVoice();
+  /** The natural voice failed this call, so the device's is used. */
+  fellBack = false;
+  /** Called when `busy` or `fellBack` changes, and with each sentence as it starts. */
   onChange?: () => void;
   onSentence?: (text: string) => void;
 
   get busy(): boolean {
-    return this.queued > 0;
+    return !!this.current || this.lines.length > 0;
+  }
+
+  private get natural(): boolean {
+    return this.voice !== DEVICE_VOICE && !this.fellBack;
   }
 
   /** Gets ready to speak. iOS also needs `unlockSpeech()` from the tap that started the call. */
   start(): void {
-    this.voice = pickVoice();
-    speechSynthesis.onvoiceschanged = () => (this.voice = pickVoice());
-    // iOS sometimes never fires `end`: if nothing is speaking three checks in a row, the queue is done.
+    this.deviceVoice = pickVoice();
+    speechSynthesis.onvoiceschanged = () => (this.deviceVoice = pickVoice());
+    // iOS sometimes never fires `end`: if nothing is speaking three checks in a row, it's done.
     this.poll = window.setInterval(() => {
-      if (!this.queued || speechSynthesis.speaking || speechSynthesis.pending) return void (this.idleChecks = 0);
-      if (++this.idleChecks >= 3) this.settle(0);
+      const line = this.current;
+      if (!line || line.audio || speechSynthesis.speaking || speechSynthesis.pending) return void (this.idleChecks = 0);
+      if (++this.idleChecks >= 3) this.next(line);
     }, 400);
   }
 
@@ -104,16 +181,12 @@ export class Speaker {
     const clean = text.trim();
     if (!clean) return;
     if (this.holding) return void this.held.push(clean);
-    const u = new SpeechSynthesisUtterance(clean);
-    if (this.voice) {
-      u.voice = this.voice;
-      u.lang = this.voice.lang;
+    for (const sentence of sentences(clean)) {
+      const line: Line = { text: sentence };
+      if (this.natural) this.fetch(line);
+      this.lines.push(line);
     }
-    u.rate = 1.05;
-    u.onstart = () => this.onSentence?.(clean);
-    u.onend = u.onerror = () => this.settle(this.queued - 1);
-    this.settle(this.queued + 1);
-    speechSynthesis.speak(u);
+    this.pump();
   }
 
   hold(on: boolean): void {
@@ -125,8 +198,12 @@ export class Speaker {
   /** Stops talking now and forgets what was waiting. */
   cancel(): void {
     this.held = [];
+    for (const line of this.lines.splice(0)) line.cancel?.();
+    this.current?.cancel?.();
+    this.current = null;
+    player?.pause();
     speechSynthesis.cancel();
-    this.settle(0);
+    this.changed();
   }
 
   close(): void {
@@ -135,11 +212,87 @@ export class Speaker {
     speechSynthesis.onvoiceschanged = null;
   }
 
-  private settle(count: number): void {
-    const was = this.busy;
-    this.queued = Math.max(0, count);
+  private fetch(line: Line): void {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), SPEECH_TIMEOUT_MS);
+    let cancelled = false;
+    line.cancel = () => {
+      cancelled = true;
+      ctrl.abort();
+    };
+    line.audio = fetch('/api/speech', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: line.text, voice: this.voice }),
+      signal: ctrl.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(String(res.status));
+        return URL.createObjectURL(await res.blob());
+      })
+      .catch(() => {
+        // Not cancelled, so the Mac couldn't make it: use the device's voice for the rest of the call.
+        if (!cancelled && !this.fellBack) {
+          this.fellBack = true;
+          this.onChange?.();
+        }
+        return null;
+      })
+      .finally(() => clearTimeout(timer));
+  }
+
+  private pump(): void {
+    if (this.current) return this.changed();
+    const line = this.lines.shift();
+    this.current = line ?? null;
+    this.changed();
+    if (!line) return;
+    if (!line.audio) return this.sayOnDevice(line);
+    void line.audio.then((url) => {
+      if (this.current !== line) return void (url && URL.revokeObjectURL(url));
+      if (!url || !player) return this.sayOnDevice(line);
+      const done = () => {
+        URL.revokeObjectURL(url);
+        this.next(line);
+      };
+      player.onended = done;
+      player.onerror = done;
+      player.src = url;
+      player.play().then(
+        () => this.current === line && this.onSentence?.(line.text),
+        () => {
+          URL.revokeObjectURL(url);
+          if (this.current === line) this.sayOnDevice(line);
+        },
+      );
+    });
+  }
+
+  private sayOnDevice(line: Line): void {
+    const u = new SpeechSynthesisUtterance(line.text);
+    if (this.deviceVoice) {
+      u.voice = this.deviceVoice;
+      u.lang = this.deviceVoice.lang;
+    }
+    u.rate = 1.05;
+    u.onstart = () => this.current === line && this.onSentence?.(line.text);
+    u.onend = u.onerror = () => this.next(line);
+    line.audio = undefined;
     this.idleChecks = 0;
-    if (was !== this.busy) this.onChange?.();
+    speechSynthesis.speak(u);
+  }
+
+  /** The line finished (or was given up on): on to the next, if it's still the one playing. */
+  private next(line: Line): void {
+    if (this.current !== line) return;
+    this.current = null;
+    this.pump();
+  }
+
+  private changed(): void {
+    if (this.wasBusy === this.busy) return;
+    this.wasBusy = this.busy;
+    this.onChange?.();
   }
 }
 
@@ -178,12 +331,4 @@ export function toSpeech(markdown: string): string[] {
     .split(/\n+/)
     .map((line) => line.trim())
     .filter((line) => /[\p{L}\p{N}]/u.test(line));
-}
-
-/** Run inside the tap that starts a call: iOS only lets a page speak once it has spoken from a gesture. */
-export function unlockSpeech(): void {
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(' ');
-  u.volume = 0;
-  speechSynthesis.speak(u);
 }

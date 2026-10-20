@@ -1,9 +1,19 @@
 import { AudioLines, Mic, MicOff, PhoneOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
-import { Dots, syncAnimations } from './components';
+import { Dots, SelectPill, syncAnimations } from './components';
 import type { Draft } from './pages/ChatPage';
-import { onlyBasicVoices, recognitionBlocked, recognitionError, Speaker, speakableEnd, SpeechRecognition, toSpeech } from './speech';
+import {
+  DEVICE_VOICE,
+  onlyBasicVoices,
+  recognitionBlocked,
+  recognitionError,
+  saveVoice,
+  Speaker,
+  speakableEnd,
+  SpeechRecognition,
+  toSpeech,
+} from './speech';
 import type { Approval } from './transcript';
 import type { ChatEvent } from './types';
 import { describeTool, shortPath } from './util';
@@ -96,6 +106,9 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
   const [startedAt] = useState(Date.now);
   const [now, setNow] = useState(Date.now);
   const [voiceTip] = useState(onlyBasicVoices);
+  const [voices, setVoices] = useState<{ id: string; name: string; accent: string }[] | null>(null);
+  const [voice, setVoice] = useState('');
+  const [fellBack, setFellBack] = useState(false);
 
   const speaker = useRef<Speaker>(null as unknown as Speaker);
   speaker.current ??= new Speaker();
@@ -143,8 +156,10 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
   useEffect(() => {
     const s = speaker.current;
     s.start();
+    setVoice(s.voice);
     s.onChange = () => {
       setSpeaking(s.busy);
+      setFellBack(s.fellBack);
       // The agent spoke first: a tap to add something that went unused lapses.
       if (s.busy) talkNow.current = false;
       reconcile();
@@ -156,6 +171,37 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
       s.close();
     };
   }, []);
+
+  // The natural voices the Mac can make, loaded now so the first reply isn't kept waiting. A
+  // server without them (an older build) leaves the device's voice.
+  useEffect(() => {
+    api<{ voices: { id: string; name: string; accent: string }[] }>('/voices').then(
+      (r) => {
+        setVoices(r.voices);
+        if (speaker.current.voice !== DEVICE_VOICE && !r.voices.some((v) => v.id === speaker.current.voice)) {
+          speaker.current.voice = r.voices[0]?.id ?? DEVICE_VOICE;
+          setVoice(speaker.current.voice);
+        }
+        void api('/voices/warm', { method: 'POST' }).catch(() => {});
+      },
+      () => {
+        setVoices([]);
+        speaker.current.voice = DEVICE_VOICE;
+        setVoice(DEVICE_VOICE);
+      },
+    );
+  }, []);
+
+  function chooseVoice(id: string) {
+    const s = speaker.current;
+    s.voice = id;
+    s.fellBack = false;
+    saveVoice(id);
+    setVoice(id);
+    setFellBack(false);
+    s.cancel();
+    s.say(id === DEVICE_VOICE ? 'This is your phone’s voice.' : `Hi, I’m ${voices?.find((v) => v.id === id)?.name ?? 'here'}.`);
+  }
 
   function say(markdown: string) {
     for (const line of toSpeech(markdown)) speaker.current.say(line);
@@ -409,6 +455,18 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
       )}
       <div className="call-head">
         <span className="call-phase">{PHASE_LABEL[phase]}</span>
+        {voices && voice && (
+          <SelectPill
+            label="Voice"
+            className="call-voice"
+            value={voice}
+            options={[
+              ...voices.map((v) => ({ value: v.id, label: `${v.name} · ${v.accent}` })),
+              { value: DEVICE_VOICE, label: 'Phone’s voice' },
+            ]}
+            onChange={chooseVoice}
+          />
+        )}
         <span className="call-clock">{clock}</span>
       </div>
       <p className={`call-caption ${heard && (phase === 'listening' || phase === 'approval' || phase === 'sending') ? 'is-you' : ''}`} aria-live="polite">
@@ -449,10 +507,12 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
         </button>
       </div>
       <p className="call-hint">
-        {hint ||
-          (voiceTip && phase === 'thinking'
-            ? 'For a more natural voice: Settings → Accessibility → Spoken Content → Voices, and download an Enhanced one.'
-            : ' ')}
+        {fellBack && voice !== DEVICE_VOICE
+          ? 'The natural voice isn’t available right now, so this is your phone’s.'
+          : hint ||
+            (voiceTip && voice === DEVICE_VOICE && phase === 'thinking'
+              ? 'For a more natural voice: Settings → Accessibility → Spoken Content → Voices, and download an Enhanced one.'
+              : '\u00a0')}
       </p>
     </section>
   );
