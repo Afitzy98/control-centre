@@ -167,6 +167,9 @@ export function ChatPage({ id }: { id: string }) {
   const draft = active ? drafts.get(last.runId) : undefined;
   const toolRunning = !!last && last.blocks.some((b) => b.kind === 'tools' && b.tools.some((t) => t.output === undefined));
   const since = last?.events[last.events.length - 1]?.at;
+  // Still open after its result: the agent finished its turn and is waiting on work it started in
+  // the background, to be woken when that finishes. Nothing is thinking or spending meanwhile.
+  const waiting = !!last && [...last.events].reverse().find((e) => SETTLES.has(e.type) || e.type === 'user_message_delivered')?.type === 'result';
   const now = useNow(active && !pending);
 
   const { noteChat } = useShell();
@@ -235,7 +238,7 @@ export function ChatPage({ id }: { id: string }) {
               Waiting for you
             </p>
           ) : (
-            <LiveOutput draft={draft} since={since} now={now} toolRunning={toolRunning} />
+            <LiveOutput draft={draft} since={since} now={now} toolRunning={toolRunning} waiting={waiting} />
           ))}
       </div>
 
@@ -300,7 +303,19 @@ export function ChatPage({ id }: { id: string }) {
  * The model at work, live: its text as it's written, or a quiet line while it thinks (with the
  * summary of its thinking, collapsed) or runs a tool, counting the seconds since its last step.
  */
-function LiveOutput({ draft, since, now, toolRunning }: { draft?: Draft; since?: number; now: number; toolRunning: boolean }) {
+function LiveOutput({
+  draft,
+  since,
+  now,
+  toolRunning,
+  waiting,
+}: {
+  draft?: Draft;
+  since?: number;
+  now: number;
+  toolRunning: boolean;
+  waiting: boolean;
+}) {
   if (draft?.kind === 'text' && draft.text) {
     return (
       <div className="live-text" aria-live="off">
@@ -309,11 +324,21 @@ function LiveOutput({ draft, since, now, toolRunning }: { draft?: Draft; since?:
     );
   }
   const seconds = since ? Math.max(0, Math.round((now - since) / 1000)) : 0;
+  const elapsed = seconds < 60 ? `${seconds}s` : seconds < 3600 ? `${Math.floor(seconds / 60)}m` : `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
+  if (!draft && waiting) {
+    return (
+      <p className="working" aria-live="polite">
+        <Dots />
+        Waiting on background work. The agent picks up when it finishes
+        <span className="working-time">{elapsed}</span>
+      </p>
+    );
+  }
   const line = (
     <>
       <Dots />
       {draft || !toolRunning ? 'Thinking…' : 'Working…'}
-      <span className="working-time">{seconds}s</span>
+      <span className="working-time">{elapsed}</span>
     </>
   );
   if (draft?.kind === 'thinking' && draft.text) {
