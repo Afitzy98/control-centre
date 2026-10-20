@@ -5,6 +5,7 @@ import { config } from './config.js';
 import { db } from './db.js';
 import { ValidationError, type Profile, type Project } from './projects.js';
 import { supportsAdaptiveThinking } from './models.js';
+import { imageBlock } from './uploads.js';
 import { recordRateLimit } from './usage.js';
 
 export type RunStatus = 'running' | 'waiting' | 'done' | 'error' | 'stopped' | 'interrupted';
@@ -69,6 +70,8 @@ export interface MessageOptions {
   fast?: boolean;
   /** Said aloud on a voice call: the agent is told to answer as it would on the phone. */
   voice?: boolean;
+  /** Images attached to the message: upload ids. */
+  images?: string[];
 }
 
 /**
@@ -126,8 +129,11 @@ class InputStream implements AsyncIterable<SDKUserMessage> {
   private wake?: () => void;
   closed = false;
 
-  push(uuid: string, text: string): void {
-    this.ready.push({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, uuid: uuid as SDKUserMessage['uuid'] });
+  push(uuid: string, text: string, images?: string[]): void {
+    // Attached images go first, as Claude reads them best, then the words.
+    const blocks = (images ?? []).map(imageBlock).filter((b) => b !== null);
+    const content = blocks.length ? [...blocks, { type: 'text' as const, text }] : text;
+    this.ready.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, uuid: uuid as SDKUserMessage['uuid'] });
     this.wake?.();
   }
 
@@ -163,6 +169,8 @@ interface ActiveRun {
   approvals: Map<string, PendingApproval>;
   /** The first prompt was said on a voice call. */
   voice: boolean;
+  /** Images attached to the first prompt. */
+  images?: string[];
   /** The message being streamed, and its block in progress. */
   messageId?: string;
   draft: Draft | null;
@@ -361,9 +369,11 @@ export class RunManager {
   start(
     project: Project,
     prompt: string,
-    opts: { chatId?: string; profile?: Profile; model?: string | null; effort?: EffortLevel | null; fast?: boolean; voice?: boolean } = {},
+    opts: { chatId?: string; profile?: Profile; model?: string | null; effort?: EffortLevel | null; fast?: boolean; voice?: boolean; images?: string[] } = {},
   ): Run {
-    if (!prompt.trim()) throw new ValidationError('Prompt is empty');
+    if (!prompt.trim() && !opts.images?.length) throw new ValidationError('Prompt is empty');
+    // An image on its own still needs words, for the chat's title and for the agent.
+    if (!prompt.trim()) prompt = 'Image';
 
     let resumeFrom: string | null = null;
     let last: Run | undefined;
@@ -416,6 +426,7 @@ export class RunManager {
       queued: [],
       late: [],
       voice: Boolean(opts.voice),
+      images: opts.images,
       draft: null,
       abort: new AbortController(),
       stopping: false,
@@ -433,13 +444,13 @@ export class RunManager {
    * boundary, as in Claude Code. With none, or if the run ends first, it starts the next run.
    */
   postMessage(project: Project, chatId: string, text: string, opts: MessageOptions = {}): { run?: Run; eventId?: number } {
-    const trimmed = text.trim();
+    const trimmed = text.trim() || (opts.images?.length ? 'Image' : '');
     if (!trimmed) throw new ValidationError('Message is empty');
     const active = [...this.active.values()].find((r) => r.chatId === chatId);
     if (!active) return { run: this.start(project, trimmed, { chatId, ...opts }) };
 
     const uuid = randomUUID();
-    const eventId = this.emit(active, 'user_message', { uuid, text: trimmed, queued: true, voice: opts.voice || undefined });
+    const eventId = this.emit(active, 'user_message', { uuid, text: trimmed, queued: true, voice: opts.voice || undefined, images: opts.images });
     const message: QueuedMessage = { eventId, uuid, text: trimmed, opts };
     if (active.input.closed) active.late.push(message);
     else active.queued.push(message);
@@ -465,7 +476,7 @@ export class RunManager {
   private deliver(run: ActiveRun): void {
     if (run.input.closed || run.stopping) return;
     for (const message of run.queued.splice(0)) {
-      run.input.push(message.uuid, forAgent(message.text, message.opts.voice));
+      run.input.push(message.uuid, forAgent(message.text, message.opts.voice), message.opts.images);
       this.emit(run, 'user_message_delivered', { eventId: message.eventId });
     }
   }
@@ -737,10 +748,11 @@ export class RunManager {
       fast: Boolean(run.fast),
       resumedFrom: run.resumed_from,
       voice: active.voice || undefined,
+      images: active.images,
     });
     let finalStatus: RunStatus = 'done';
     try {
-      active.input.push(randomUUID(), forAgent(run.prompt, active.voice));
+      active.input.push(randomUUID(), forAgent(run.prompt, active.voice), active.images);
       active.query = this.startAgent(active.input, this.buildOptions(active, project, run));
       for await (const message of active.query) {
         this.handleMessage(active, run, message);

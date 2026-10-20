@@ -1,6 +1,7 @@
 import { Check, ChevronRight, CircleCheck, Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import { api } from './api';
+import { uploadUrl } from './attachments';
 import { Markdown, Spinner } from './components';
 import { EFFORT_LABEL, FAST_REASON, modelName, useModels, type Effort } from './models';
 import type { RunEvent } from './types';
@@ -31,6 +32,8 @@ export type Block =
 export interface UserMessage {
   eventId: number;
   text: string;
+  /** Attached images: upload ids. */
+  images?: string[];
   /** queued: waiting for a turn boundary; delivered: the agent has it; moved: it started the next run instead. */
   state: 'queued' | 'delivered' | 'cancelled' | 'moved';
 }
@@ -96,7 +99,7 @@ export function buildTranscript(events: RunEvent[]) {
         }
         break;
       case 'user_message': {
-        const message: UserMessage = { eventId: e.id, text: d.text, state: 'queued' };
+        const message: UserMessage = { eventId: e.id, text: d.text, images: d.images, state: 'queued' };
         messages.set(e.id, message);
         blocks.push({ key: `m${e.seq}`, kind: 'user', message });
         break;
@@ -202,6 +205,19 @@ export function BlockView({ block, base, live = false, chatId }: { block: Block;
  * A message sent mid-run, where it was sent. Queued ones can be cancelled until the agent's next
  * turn boundary; one that moved to the next run shows there as that run's prompt instead.
  */
+/** Images you sent, on the right above the words; tap one to see it full size. */
+export function SentImages({ ids }: { ids: string[] }) {
+  return (
+    <div className="sent-images">
+      {ids.map((id) => (
+        <a key={id} href={uploadUrl(id)} target="_blank" rel="noreferrer" className="sent-image">
+          <img src={uploadUrl(id)} alt="Attached image" loading="lazy" />
+        </a>
+      ))}
+    </div>
+  );
+}
+
 function SentMessage({ message, live, chatId }: { message: UserMessage; live: boolean; chatId?: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -223,7 +239,8 @@ function SentMessage({ message, live, chatId }: { message: UserMessage; live: bo
 
   return (
     <div className={`sent ${queued ? 'queued' : ''} ${lost ? 'lost' : ''}`}>
-      <p className="bubble">{message.text}</p>
+      {message.images?.length ? <SentImages ids={message.images} /> : null}
+      {!(message.images?.length && message.text === 'Image') && <p className="bubble">{message.text}</p>}
       {(queued || lost) && (
         <p className="sent-note">
           {queued ? (

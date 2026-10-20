@@ -1,6 +1,7 @@
-import { ArrowUp, AudioLines, Mic, ShieldCheck, Square, X, Zap } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { SelectPill, syncAnimations } from './components';
+import { ArrowUp, AudioLines, ImagePlus, Mic, ShieldCheck, Square, X, Zap } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { useAttachments } from './attachments';
+import { SelectPill, Spinner, syncAnimations } from './components';
 import { FAST_HINT, type Effort } from './models';
 import { ModelPicker } from './ModelPicker';
 import type { Profile } from './types';
@@ -111,7 +112,7 @@ interface Props {
   /** Starts a voice call; offered in Send's place while the box is empty. */
   onCall?: () => void;
   /** Resolves once the message is accepted; throw to keep the text and show the error. */
-  onSend: (message: { prompt: string; profile: Profile; model: string; effort: Effort | ''; fast: boolean }) => Promise<void>;
+  onSend: (message: { prompt: string; images: string[]; profile: Profile; model: string; effort: Effort | ''; fast: boolean }) => Promise<void>;
 }
 
 /** The message box for new chats and follow-ups: text, dictation, send or stop, then permissions, model and usage. */
@@ -140,6 +141,9 @@ export function Composer({
   const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
   const dictation = useDictation(prompt, setPrompt);
+  const attachments = useAttachments();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const canSend = (!!prompt.trim() || attachments.ids.length > 0) && !attachments.uploading;
   const micRef = useRef<HTMLButtonElement>(null);
   // The listening pulse keeps the same beat as every other animation on the page.
   useEffect(() => syncAnimations(micRef.current), [dictation.listening]);
@@ -160,18 +164,20 @@ export function Composer({
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
-  }, [prompt]);
+    // The buttons beside it change while the agent works, which changes its width.
+  }, [prompt, working, attachments.items.length]);
 
   async function submit(e?: FormEvent) {
     e?.preventDefault();
-    if (!prompt.trim() || busy) return;
+    if (!canSend || busy) return;
     dictation.stop();
     setBusy(true);
     setError(null);
     try {
-      await onSend({ prompt, profile, model, effort, fast });
+      await onSend({ prompt, images: attachments.ids, profile, model, effort, fast });
       writeDraft(draftKey, '');
       setPrompt('');
+      attachments.clear();
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -210,8 +216,27 @@ export function Composer({
     }
   }
 
+  function attach(files: Iterable<File>) {
+    const problem = attachments.add(files);
+    if (problem) setError(problem);
+  }
+
+  // A pasted screenshot or copied image attaches; pasted text goes in as usual.
+  function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    const files = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));
+    if (!files.length) return;
+    e.preventDefault();
+    attach(files);
+  }
+
+  function onDrop(e: DragEvent<HTMLFormElement>) {
+    if (!e.dataTransfer.files.length) return;
+    e.preventDefault();
+    attach(e.dataTransfer.files);
+  }
+
   return (
-    <form className="composer" onSubmit={submit}>
+    <form className="composer" onSubmit={submit} onDragOver={(e) => e.dataTransfer.types.includes('Files') && e.preventDefault()} onDrop={onDrop}>
       {message && (
         <div className="composer-note" role="alert">
           <p>{message}</p>
@@ -228,7 +253,7 @@ export function Composer({
           </button>
         </div>
       )}
-      {suggestions && !prompt && (
+      {suggestions && !prompt && !attachments.items.length && (
         <div className="chips">
           {suggestions.map((q) => (
             <button key={q} type="button" className="chip" onClick={() => setPrompt(q)}>
@@ -237,8 +262,41 @@ export function Composer({
           ))}
         </div>
       )}
+      {attachments.items.length > 0 && (
+        <div className="attachments">
+          {attachments.items.map((a) => (
+            <div key={a.key} className={`attachment ${a.error ? 'failed' : ''}`} title={a.error}>
+              <img src={a.url} alt="" />
+              {!a.id && !a.error && (
+                <span className="attachment-busy">
+                  <Spinner size={18} label="Uploading" />
+                </span>
+              )}
+              {a.error && <span className="attachment-error">Didn’t upload</span>}
+              <button type="button" className="attachment-remove" onClick={() => attachments.remove(a.key)} aria-label="Remove image">
+                <X size={14} strokeWidth={2.6} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       <div className={`composer-field ${working ? 'is-working' : ''}`}>
+        <button type="button" className="mic attach" onClick={() => fileRef.current?.click()} aria-label="Attach an image" title="Attach an image">
+          <ImagePlus size={20} strokeWidth={2.2} />
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={(e) => {
+            if (e.target.files) attach(e.target.files);
+            e.target.value = '';
+          }}
+        />
         <textarea
+          onPaste={onPaste}
           ref={ref}
           rows={1}
           value={prompt}
@@ -265,7 +323,7 @@ export function Composer({
             <Square size={14} fill="currentColor" strokeWidth={0} />
           </button>
         )}
-        {onCall && CAN_CALL && !prompt.trim() ? (
+        {onCall && CAN_CALL && !prompt.trim() && !attachments.items.length ? (
           <button
             type="button"
             className="send call-start"
@@ -282,7 +340,7 @@ export function Composer({
             <AudioLines size={20} strokeWidth={2.4} />
           </button>
         ) : (
-          <button className="send" disabled={!prompt.trim() || busy} aria-label={working ? 'Send to the agent' : 'Send'}>
+          <button className="send" disabled={!canSend || busy} aria-label={working ? 'Send to the agent' : 'Send'}>
             <ArrowUp size={20} strokeWidth={2.4} />
           </button>
         )}

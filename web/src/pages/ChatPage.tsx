@@ -6,7 +6,7 @@ import { CallBar, carryCall, takeCall } from '../Call';
 import { Composer } from '../Composer';
 import { modelName, useModels } from '../models';
 import { Crumb, TopBar, useShell } from '../shell';
-import { ApprovalSheet, BlockView, buildTranscript } from '../transcript';
+import { ApprovalSheet, BlockView, buildTranscript, SentImages } from '../transcript';
 import type { Chat, ChatEvent, Project, Run, RunStatus } from '../types';
 import { isLive, PROFILE_LABEL, STATUS_LABEL, timeAgo } from '../util';
 
@@ -211,14 +211,17 @@ export function ChatPage({ id }: { id: string }) {
 
         {!events.length && <Skeleton rows={2} />}
         {turns.map((run) => {
-          const prompt = run.events.find((e) => e.type === 'prompt')?.data.prompt as string | undefined;
+          const promptData = run.events.find((e) => e.type === 'prompt')?.data;
+          const prompt = promptData?.prompt as string | undefined;
+          const images = promptData?.images as string[] | undefined;
           const info = chat?.runs.find((r) => r.id === run.runId);
           const status = statusOf(run.events, info);
           const live = run === last && active;
           const cutOff = !live && (status === 'stopped' || status === 'interrupted');
           return (
             <section className="turn" key={run.runId}>
-              {prompt && <p className="bubble">{prompt}</p>}
+              {images?.length ? <SentImages ids={images} /> : null}
+              {prompt && !(images?.length && prompt === 'Image') && <p className="bubble">{prompt}</p>}
               {run.blocks.map((block) => (
                 <BlockView key={block.key} block={block} base={base} live={live} chatId={id} />
               ))}
@@ -274,15 +277,15 @@ export function ChatPage({ id }: { id: string }) {
             working={active}
             onStop={() => api(`/runs/${last.runId}/stop`, { method: 'POST' })}
             onCall={() => setCalling(true)}
-            onSend={async ({ prompt, profile, model, effort, fast }) => {
+            onSend={async ({ prompt, images, profile, model, effort, fast }) => {
               // Joins the running agent at its next step, or starts the chat's next run.
               try {
-                await api(`/chats/${id}/messages`, { body: { text: prompt, profile, model, effort, fast } });
+                await api(`/chats/${id}/messages`, { body: { text: prompt, images, profile, model, effort, fast } });
               } catch (e) {
                 // A server still on a build from before this route (its restart is waiting on a
                 // run) answers with the catch-all 404; reply the older way, as a follow-up run.
                 if (!(e instanceof ApiError && e.status === 404 && e.message === 'Not found')) throw e;
-                await api(`/runs`, { body: { chatId: id, prompt, profile, model, effort } });
+                await api(`/runs`, { body: { chatId: id, prompt, images, profile, model, effort } });
               }
               follow();
             }}
@@ -408,8 +411,8 @@ export function NewChatPage({ projectId }: { projectId: string }) {
             placeholder={project.general ? 'Ask anything' : 'Describe the task'}
             autoFocus
             suggestions={project.general ? SUGGESTIONS.general : SUGGESTIONS.project}
-            onSend={async ({ prompt, profile, model, effort, fast }) => {
-              const run = await api<Run>('/runs', { body: { projectId, prompt, profile, model, effort, fast } });
+            onSend={async ({ prompt, images, profile, model, effort, fast }) => {
+              const run = await api<Run>('/runs', { body: { projectId, prompt, images, profile, model, effort, fast } });
               // Replace, so Back from the chat returns to the project rather than this empty screen.
               window.location.replace(`#/c/${run.chat_id}`);
             }}

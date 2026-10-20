@@ -22,6 +22,7 @@ import {
 } from './projects.js';
 import { RunManager, type ApprovalDecision, type ChatEvent, type RunEvent, type TransientEvent } from './runs.js';
 import { synthesize, voiceReady, VOICES, warm } from './tts.js';
+import { checkImages, IMAGE_TYPES, saveUpload, uploadFile } from './uploads.js';
 import { readUsage } from './usage.js';
 
 ensureGeneralProject();
@@ -142,7 +143,7 @@ app.get('/api/runs', (req, res) => {
 
 // Starts a run. Pass chatId to send a follow-up in an existing chat; projectId can then be left out.
 app.post('/api/runs', (req, res) => {
-  const { projectId, prompt, chatId, profile, model, effort, fast, voice } = req.body ?? {};
+  const { projectId, prompt, chatId, profile, model, effort, fast, voice, images } = req.body ?? {};
   if (chatId !== undefined && typeof chatId !== 'string') throw new ValidationError('chatId must be a string');
   const chatProjectId = chatId ? runs.chatRuns(chatId)[0]?.project_id : undefined;
   if (chatId && !chatProjectId) throw new ValidationError('Chat not found');
@@ -160,6 +161,7 @@ app.post('/api/runs', (req, res) => {
     effort: effort === undefined ? undefined : effort || null,
     fast: typeof fast === 'boolean' ? fast : undefined,
     voice: voice === true,
+    images: checkImages(images),
   });
   res.status(201).json(run);
 });
@@ -190,7 +192,7 @@ app.post('/api/chats/:id/messages', (req, res) => {
   if (!chatRuns.length) return void res.status(404).json({ error: 'Chat not found' });
   const project = getProject(chatRuns[0].project_id);
   if (!project) throw new ValidationError('Project not found');
-  const { text, profile, model, effort, fast, voice } = req.body ?? {};
+  const { text, profile, model, effort, fast, voice, images } = req.body ?? {};
   if (profile !== undefined && !PROFILES.includes(profile)) throw new ValidationError('Unknown profile');
   if (effort !== undefined && effort !== null && effort !== '' && !EFFORTS.includes(effort)) {
     throw new ValidationError('Unknown effort level');
@@ -201,6 +203,7 @@ app.post('/api/chats/:id/messages', (req, res) => {
     effort: effort === undefined ? undefined : effort || null,
     fast: typeof fast === 'boolean' ? fast : undefined,
     voice: voice === true,
+    images: checkImages(images),
   });
   res.status(201).json(result.run ? { run: result.run } : { queued: true, eventId: result.eventId });
 });
@@ -311,6 +314,27 @@ app.get('/api/chats/:id/events', (req, res) => {
     unsubscribe();
     unsubscribeTransient();
   });
+});
+
+// --- Images attached to messages ----------------------------------------------------
+
+app.post('/api/uploads', express.raw({ type: Object.keys(IMAGE_TYPES), limit: '20mb' }), (req, res) => {
+  const type = String(req.headers['content-type'] ?? '').split(';')[0].trim();
+  if (!Buffer.isBuffer(req.body)) throw new ValidationError('Only PNG, JPEG, GIF and WebP images can be attached');
+  res.status(201).json({ id: saveUpload(req.body, type) });
+});
+
+// Images only, sandboxed, and never anything that runs.
+app.get('/api/uploads/:id', (req, res) => {
+  const upload = uploadFile(req.params.id);
+  if (!upload) return void res.status(404).json({ error: 'Image not found' });
+  res.set({
+    'Content-Type': upload.type,
+    'Content-Security-Policy': 'sandbox',
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'private, max-age=31536000, immutable',
+  });
+  res.sendFile(upload.file);
 });
 
 // --- Voice calls: natural speech made on this Mac -------------------------------------
