@@ -19,10 +19,6 @@ export const PROFILE_LABEL: Record<Profile, { name: string; hint: string }> = {
   readonly: { name: 'Read only', hint: 'Reads and searches. Never edits or runs commands.' },
 };
 
-export const MODEL_SUGGESTIONS = ['opus', 'sonnet', 'haiku'];
-
-export const modelLabel = (m: string) => (m ? m[0].toUpperCase() + m.slice(1) : 'Default');
-
 export const isLive = (s: RunStatus) => s === 'running' || s === 'waiting';
 
 export function timeAgo(ms: number): string {

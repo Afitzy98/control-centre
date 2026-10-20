@@ -1,7 +1,8 @@
 import { FolderPlus, FolderOpen, Plus, SquarePen } from 'lucide-react';
-import { Chevron, Empty, Group, Monogram, PageTitle, ProjectIcon, Skeleton, StatusIcon } from '../components';
+import { Chevron, Empty, Group, PageTitle, ProjectIcon, Skeleton, StatusIcon } from '../components';
 import { TopBar, useShell } from '../shell';
 import type { Project } from '../types';
+import { UsageMeters } from '../Usage';
 import { shortPath, timeAgo } from '../util';
 
 export function Home() {
@@ -55,11 +56,13 @@ export function Home() {
       />
       {error && <p className="error-text">{error}</p>}
 
+      <UsageMeters className="home-usage phone-only" />
+
       {waiting.length > 0 && (
         <Group title="Needs you" tone="amber">
           {waiting.map((r) => (
             <a key={r.id} href={`#/c/${r.chat_id}`} className="cell">
-              <Monogram name={r.project_name ?? '?'} size={36} />
+              <ProjectIcon project={projects?.find((p) => p.id === r.project_id) ?? { name: r.project_name ?? '?', general: false }} size={36} />
               <div className="cell-body">
                 <p className="cell-kicker">{r.project_name}</p>
                 <p className="cell-title clamp-2">{r.prompt}</p>

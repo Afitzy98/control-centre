@@ -1,3 +1,5 @@
+import type { Effort } from './models';
+
 export type Profile = 'auto' | 'full' | 'edits' | 'ask' | 'readonly';
 export type RunStatus = 'running' | 'waiting' | 'done' | 'error' | 'stopped' | 'interrupted';
 
@@ -18,6 +20,7 @@ export interface Run {
   prompt: string;
   profile: Profile;
   model: string | null;
+  effort: Effort | null;
   status: RunStatus;
   result: string | null;
   error: string | null;
@@ -46,7 +49,10 @@ export interface Project {
   description: string;
   profile: Profile;
   model: string | null;
+  /** Path to its logo; '' for none, null when none was found. */
+  icon: string | null;
   created_at: number;
+  updated_at: number;
   general: boolean;
   status?: ProjectStatus;
   /** In the project list: the most recently active chat and whether a run is live. */

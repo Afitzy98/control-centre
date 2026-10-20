@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Options, PermissionResult, PermissionUpdate, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { EffortLevel, Options, PermissionResult, PermissionUpdate, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentQuery, StartAgent } from './agent.js';
 import { config } from './config.js';
 import { db } from './db.js';
@@ -17,6 +17,8 @@ export interface Run {
   prompt: string;
   profile: Profile;
   model: string | null;
+  /** Reasoning effort asked for; null leaves it to the model's default. */
+  effort: EffortLevel | null;
   status: RunStatus;
   result: string | null;
   error: string | null;
@@ -224,7 +226,11 @@ export class RunManager {
    * Starts a run. With a chatId it is a follow-up: it resumes the chat's latest session and
    * defaults to the chat's last permissions and model.
    */
-  start(project: Project, prompt: string, opts: { chatId?: string; profile?: Profile; model?: string | null } = {}): Run {
+  start(
+    project: Project,
+    prompt: string,
+    opts: { chatId?: string; profile?: Profile; model?: string | null; effort?: EffortLevel | null } = {},
+  ): Run {
     if (!prompt.trim()) throw new ValidationError('Prompt is empty');
 
     let resumeFrom: string | null = null;
@@ -252,6 +258,7 @@ export class RunManager {
       prompt: prompt.trim(),
       profile: opts.profile ?? last?.profile ?? project.profile,
       model: opts.model !== undefined ? opts.model || null : last ? last.model : project.model,
+      effort: opts.effort !== undefined ? opts.effort || null : (last?.effort ?? null),
       status: 'running',
       result: null,
       error: null,
@@ -262,9 +269,9 @@ export class RunManager {
       finished_at: null,
     };
     db.prepare(
-      `INSERT INTO runs (id, project_id, chat_id, resumed_from, prompt, profile, model, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(run.id, run.project_id, run.chat_id, run.resumed_from, run.prompt, run.profile, run.model, run.status, now);
+      `INSERT INTO runs (id, project_id, chat_id, resumed_from, prompt, profile, model, effort, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(run.id, run.project_id, run.chat_id, run.resumed_from, run.prompt, run.profile, run.model, run.effort, run.status, now);
 
     const active: ActiveRun = {
       id: run.id,
@@ -335,6 +342,7 @@ export class RunManager {
         this.requestApproval(active, toolName, input, signal, suggestions),
     };
     if (run.model) options.model = run.model;
+    if (run.effort) options.effort = run.effort;
     if (run.resumed_from) options.resume = run.resumed_from;
     if (config.maxBudgetUsd !== undefined) options.maxBudgetUsd = config.maxBudgetUsd;
 
@@ -474,7 +482,13 @@ export class RunManager {
   }
 
   private async execute(active: ActiveRun, project: Project, run: Run): Promise<void> {
-    this.emit(active, 'prompt', { prompt: run.prompt, profile: run.profile, model: run.model, resumedFrom: run.resumed_from });
+    this.emit(active, 'prompt', {
+      prompt: run.prompt,
+      profile: run.profile,
+      model: run.model,
+      effort: run.effort,
+      resumedFrom: run.resumed_from,
+    });
     let finalStatus: RunStatus = 'done';
     try {
       active.query = this.startAgent(run.prompt, this.buildOptions(active, project, run));

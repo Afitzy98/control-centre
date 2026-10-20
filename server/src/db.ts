@@ -78,6 +78,11 @@ if (!runColumns.some((c) => c.name === 'chat_id')) {
 }
 db.exec('CREATE INDEX IF NOT EXISTS runs_chat ON runs(chat_id, created_at)');
 
+// Later columns. projects.icon is a path to a logo: NULL until one is looked for, '' for none.
+if (!runColumns.some((c) => c.name === 'effort')) db.exec('ALTER TABLE runs ADD COLUMN effort TEXT');
+const projectColumns = db.prepare('PRAGMA table_info(projects)').all() as { name: string }[];
+if (!projectColumns.some((c) => c.name === 'icon')) db.exec('ALTER TABLE projects ADD COLUMN icon TEXT');
+
 // Runs that were live when the service last stopped can't be picked up again.
 db.prepare(
   `UPDATE runs SET status = 'interrupted', finished_at = ? WHERE status IN ('running', 'waiting')`,

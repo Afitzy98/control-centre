@@ -1,9 +1,10 @@
 import { ArrowLeft, ChevronLeft, LoaderCircle, Menu, PanelLeftClose, PanelLeftOpen, Plus, SquarePen, X } from 'lucide-react';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { usePolled } from './api';
-import { Monogram, ProjectIcon } from './components';
+import { ProjectIcon } from './components';
 import { Brand, Logo } from './Logo';
 import type { Project, Run } from './types';
+import { UsageMeters } from './Usage';
 
 // The app around every screen: the sidebar (a drawer on a phone), and the data it shares
 // with the pages, so the project list and live runs are fetched once.
@@ -117,7 +118,9 @@ function Sidebar({ onClose }: { onClose: () => void }) {
             <p className="side-title">
               Needs you <span className="side-count">{waiting.length}</span>
             </p>
-            {waiting.map((r) => (
+            {waiting.map((r) => {
+              const project = projects?.find((p) => p.id === r.project_id);
+              return (
               <a
                 key={r.id}
                 href={`#/c/${r.chat_id}`}
@@ -125,7 +128,7 @@ function Sidebar({ onClose }: { onClose: () => void }) {
                 title={`${r.project_name}: ${r.prompt}`}
               >
                 <span className="side-icon">
-                  <Monogram name={r.project_name ?? '?'} size={24} />
+                  <ProjectIcon project={project ?? { name: r.project_name ?? '?', general: false }} size={24} />
                   <span className="side-badge" aria-hidden />
                 </span>
                 <span className="side-label">
@@ -133,7 +136,8 @@ function Sidebar({ onClose }: { onClose: () => void }) {
                   {r.prompt}
                 </span>
               </a>
-            ))}
+              );
+            })}
           </div>
         )}
 
@@ -156,6 +160,8 @@ function Sidebar({ onClose }: { onClose: () => void }) {
           </a>
         </div>
       </nav>
+
+      <UsageMeters className="side-usage" />
 
       <button type="button" className="side-row side-collapse" onClick={toggle} aria-pressed={collapsed} title={collapsed ? 'Expand the sidebar' : 'Collapse the sidebar'}>
         <span className="side-icon">{collapsed ? <PanelLeftOpen size={20} /> : <PanelLeftClose size={20} />}</span>

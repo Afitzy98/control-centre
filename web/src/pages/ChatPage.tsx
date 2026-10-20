@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, usePolled } from '../api';
 import { ProjectIcon, SelectPill, Skeleton } from '../components';
 import { Composer } from '../Composer';
+import { modelName, useModels } from '../models';
 import { Crumb, TopBar, useShell } from '../shell';
 import { ApprovalSheet, BlockView, buildTranscript } from '../transcript';
 import type { Chat, ChatEvent, Project, Run, RunStatus } from '../types';
@@ -93,6 +94,7 @@ export function ChatPage({ id }: { id: string }) {
   const follow = useStickToBottom([events.length, pending?.approvalId, active]);
 
   const { noteChat } = useShell();
+  const models = useModels();
   useEffect(() => {
     if (chat) noteChat(chat.id, chat.project_id);
   }, [chat?.id, chat?.project_id]);
@@ -112,6 +114,8 @@ export function ChatPage({ id }: { id: string }) {
   const first = chat?.runs[0];
   const title = first?.prompt ?? (events.find((e) => e.type === 'prompt')?.data.prompt as string | undefined) ?? '';
   const started = first && `Started ${timeAgo(first.created_at).replace(/^now$/, 'just now')}`;
+  // The model the latest run actually used, as its init event reported it.
+  const ranWith = [...events].reverse().find((e) => e.type === 'init')?.data.model as string | undefined;
 
   return (
     <div className="chat">
@@ -124,6 +128,7 @@ export function ChatPage({ id }: { id: string }) {
           {chat && lastRun && (
             <p className="page-meta">
               {chat.project_name} · {started} · {PROFILE_LABEL[lastRun.profile].name}
+              {ranWith && ` · ${modelName(ranWith, models)}`}
             </p>
           )}
         </header>
@@ -171,11 +176,12 @@ export function ChatPage({ id }: { id: string }) {
             key={lastRun.id}
             profile={lastRun.profile}
             model={lastRun.model}
+            effort={lastRun.effort}
             placeholder="Reply, or ask for something else"
             working={active}
             onStop={() => api(`/runs/${last.runId}/stop`, { method: 'POST' })}
-            onSend={async ({ prompt, profile, model }) => {
-              await api<Run>('/runs', { body: { projectId: chat.project_id, chatId: id, prompt, profile, model } });
+            onSend={async ({ prompt, profile, model, effort }) => {
+              await api<Run>('/runs', { body: { projectId: chat.project_id, chatId: id, prompt, profile, model, effort } });
               follow();
             }}
           />
@@ -240,8 +246,8 @@ export function NewChatPage({ projectId }: { projectId: string }) {
             placeholder={project.general ? 'Ask anything' : 'Describe the task'}
             autoFocus
             suggestions={project.general ? SUGGESTIONS.general : SUGGESTIONS.project}
-            onSend={async ({ prompt, profile, model }) => {
-              const run = await api<Run>('/runs', { body: { projectId, prompt, profile, model } });
+            onSend={async ({ prompt, profile, model, effort }) => {
+              const run = await api<Run>('/runs', { body: { projectId, prompt, profile, model, effort } });
               // Replace, so Back from the chat returns to the project rather than this empty screen.
               window.location.replace(`#/c/${run.chat_id}`);
             }}

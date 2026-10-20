@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { api, usePolled } from '../api';
-import { Group, PageTitle, Skeleton } from '../components';
+import { Group, PageTitle, ProjectIcon, Skeleton } from '../components';
 import { Crumb, TopBar } from '../shell';
 import type { Profile, Project } from '../types';
-import { MODEL_SUGGESTIONS, modelLabel, PROFILE_LABEL, PROFILES, shortPath } from '../util';
+import { defaultLabel, modelName, useModels } from '../models';
+import { PROFILE_LABEL, PROFILES, shortPath } from '../util';
 
 export function ProjectSettingsPage({ id }: { id: string }) {
   const { data: project, error, reload } = usePolled<Project>(`/projects/${id}`, 0);
@@ -55,13 +56,19 @@ function ProjectSettings({ project, onSaved }: { project: Project; onSaved: () =
   const [description, setDescription] = useState(project.description);
   const [profile, setProfile] = useState<Profile>(project.profile);
   const [model, setModel] = useState(project.model ?? '');
+  const savedIcon = shortPath(project.icon ?? '');
+  const [icon, setIcon] = useState(savedIcon);
   const [message, setMessage] = useState<string | null>(null);
+  const models = useModels();
+  const main = models?.models.filter((m) => m.group === 'main') ?? [];
+  const other = models?.models.filter((m) => m.group === 'other') ?? [];
+  const unknown = model && models && !models.models.some((m) => m.value === model);
 
-  useEffect(() => setMessage(null), [name, description, profile, model]);
+  useEffect(() => setMessage(null), [name, description, profile, model, icon]);
 
   async function save() {
     try {
-      await api(`/projects/${project.id}`, { method: 'PATCH', body: { name, description, profile, model } });
+      await api(`/projects/${project.id}`, { method: 'PATCH', body: { name, description, profile, model, ...(icon.trim() !== savedIcon ? { icon } : {}) } });
       setMessage('Saved');
       onSaved();
     } catch (e) {
@@ -99,14 +106,40 @@ function ProjectSettings({ project, onSaved }: { project: Project; onSaved: () =
       <label className="form-cell">
         <span>Model</span>
         <select value={model} onChange={(e) => setModel(e.target.value)}>
-          <option value="">Claude Code default</option>
-          {[...new Set([...MODEL_SUGGESTIONS, model].filter(Boolean))].map((m) => (
-            <option key={m} value={m}>
-              {modelLabel(m)}
+          <option value="">{defaultLabel(models)}</option>
+          {main.map((m) => (
+            <option key={m.value} value={m.value}>
+              {m.label}
             </option>
           ))}
+          {unknown && <option value={model}>{modelName(model, models)}</option>}
+          {other.length > 0 && (
+            <optgroup label="Other versions">
+              {other.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </optgroup>
+          )}
         </select>
       </label>
+      <label className="form-cell stacked">
+        <span className="icon-label">
+          Icon
+          <ProjectIcon project={{ ...project, icon: icon.trim() === savedIcon ? project.icon : null }} size={28} />
+        </span>
+        <input
+          className="mono-input"
+          value={icon}
+          onChange={(e) => setIcon(e.target.value)}
+          placeholder="~/code/my-repo/branding/logo.svg"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+        />
+      </label>
+      <p className="form-hint">An .svg, .png, .jpg, .webp or .ico file. Leave empty for the coloured initials.</p>
       <label className="form-cell stacked">
         <span>Notes</span>
         <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Anything to remember about this project" />

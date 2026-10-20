@@ -1,9 +1,14 @@
-import { ArrowUp, Cpu, Mic, ShieldCheck, Square } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { ArrowUp, Mic, ShieldCheck, Square } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { SelectPill } from './components';
+import type { Effort } from './models';
+import { ModelPicker } from './ModelPicker';
 import type { Profile } from './types';
 import { UsagePills } from './Usage';
-import { MODEL_SUGGESTIONS, modelLabel, PROFILE_LABEL, PROFILES } from './util';
+import { PROFILE_LABEL, PROFILES } from './util';
+
+/** A physical keyboard (a Mac, not a phone): Enter sends there, and adds a line on a phone. */
+const hasKeyboard = () => window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
 // The Web Speech API isn't in TypeScript's DOM types yet, and Safari only has the prefixed name.
 const SpeechRecognition: (new () => any) | undefined =
@@ -68,6 +73,7 @@ function useDictation(text: string, setText: (text: string) => void) {
 interface Props {
   profile: Profile;
   model: string | null;
+  effort?: Effort | null;
   placeholder: string;
   autoFocus?: boolean;
   /** The agent is busy: you can type ahead, and Send becomes Stop. */
@@ -76,13 +82,14 @@ interface Props {
   /** Starters shown while the box is empty; tapping one fills it in. */
   suggestions?: string[];
   /** Resolves once the message is accepted; throw to keep the text and show the error. */
-  onSend: (message: { prompt: string; profile: Profile; model: string }) => Promise<void>;
+  onSend: (message: { prompt: string; profile: Profile; model: string; effort: Effort | '' }) => Promise<void>;
 }
 
 /** The message box for new chats and follow-ups: text, dictation, send or stop, then permissions, model and usage. */
 export function Composer({
   profile: initialProfile,
   model: initialModel,
+  effort: initialEffort,
   placeholder,
   autoFocus,
   working = false,
@@ -93,6 +100,8 @@ export function Composer({
   const [prompt, setPrompt] = useState('');
   const [profile, setProfile] = useState<Profile>(initialProfile);
   const [model, setModel] = useState(initialModel ?? '');
+  const [effort, setEffort] = useState<Effort | ''>(initialEffort ?? '');
+  const [keyboard] = useState(hasKeyboard);
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -122,7 +131,7 @@ export function Composer({
     setBusy(true);
     setError(null);
     try {
-      await onSend({ prompt, profile, model });
+      await onSend({ prompt, profile, model, effort });
       setPrompt('');
     } catch (err) {
       setError((err as Error).message);
@@ -143,7 +152,25 @@ export function Composer({
   }
 
   const message = error ?? dictation.error;
-  const hint = dictation.listening ? 'Listening…' : stopping ? 'Stopping…' : working ? 'The agent is working…' : placeholder;
+  const hint = dictation.listening
+    ? 'Listening…'
+    : stopping
+      ? 'Stopping…'
+      : working
+        ? 'The agent is working…'
+        : keyboard
+          ? `${placeholder}. Enter to send, Shift+Enter for a new line`
+          : placeholder;
+
+  // Cmd or Ctrl+Enter sends anywhere; plain Enter only with a physical keyboard. Never while an
+  // input method is still composing, or a Japanese or Chinese word would go half-typed.
+  function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.metaKey || e.ctrlKey || (keyboard && !e.shiftKey && !e.altKey)) {
+      e.preventDefault();
+      void submit();
+    }
+  }
 
   return (
     <form className="composer" onSubmit={submit}>
@@ -163,7 +190,8 @@ export function Composer({
           rows={1}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && void submit()}
+          onKeyDown={onKeyDown}
+          enterKeyHint={keyboard ? 'send' : 'enter'}
           placeholder={hint}
           aria-label="Message"
         />
@@ -196,12 +224,13 @@ export function Composer({
           options={PROFILES.map((p) => ({ value: p, label: PROFILE_LABEL[p].name }))}
           onChange={setProfile}
         />
-        <SelectPill
-          label="Model"
-          icon={<Cpu size={14} aria-hidden />}
-          value={model}
-          options={[{ value: '', label: 'Default' }, ...[...new Set([...MODEL_SUGGESTIONS, model].filter(Boolean))].map((m) => ({ value: m, label: modelLabel(m) }))]}
-          onChange={setModel}
+        <ModelPicker
+          model={model}
+          effort={effort}
+          onChange={(next) => {
+            setModel(next.model);
+            setEffort(next.effort);
+          }}
         />
         <UsagePills refreshKey={working} />
       </div>

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { config, expandHome } from './config.js';
 import { db } from './db.js';
+import { checkIconPath, findIcon } from './icons.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -34,6 +35,8 @@ export interface Project {
   description: string;
   profile: Profile;
   model: string | null;
+  /** Path to a logo image; '' for none, null until one has been looked for. */
+  icon: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -87,34 +90,52 @@ export function createProject(input: {
     description: input.description?.trim() ?? '',
     profile: validateProfile(input.profile),
     model: input.model?.trim() || null,
+    icon: null,
     created_at: now,
     updated_at: now,
   };
+  project.icon = findIcon(project);
   db.prepare(
-    `INSERT INTO projects (id, name, path, description, profile, model, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(project.id, project.name, project.path, project.description, project.profile, project.model, now, now);
+    `INSERT INTO projects (id, name, path, description, profile, model, icon, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(project.id, project.name, project.path, project.description, project.profile, project.model, project.icon, now, now);
   return project;
 }
 
 export function updateProject(
   id: string,
-  patch: Partial<Pick<Project, 'name' | 'description' | 'profile' | 'model'>>,
+  patch: Partial<Pick<Project, 'name' | 'description' | 'profile' | 'model'> & { icon: string }>,
 ): Project {
   const current = getProject(id);
   if (!current) throw new ValidationError('Project not found');
+  let icon = current.icon;
+  if (typeof patch.icon === 'string') {
+    const checked = checkIconPath(patch.icon);
+    if (!checked.ok) throw new ValidationError(checked.error);
+    icon = checked.path;
+  }
   const next: Project = {
     ...current,
     name: patch.name?.trim() || current.name,
     description: patch.description !== undefined ? patch.description.trim() : current.description,
     profile: patch.profile !== undefined ? validateProfile(patch.profile) : current.profile,
     model: patch.model !== undefined ? patch.model?.trim() || null : current.model,
+    icon,
     updated_at: Date.now(),
   };
   db.prepare(
-    'UPDATE projects SET name = ?, description = ?, profile = ?, model = ?, updated_at = ? WHERE id = ?',
-  ).run(next.name, next.description, next.profile, next.model, next.updated_at, id);
+    'UPDATE projects SET name = ?, description = ?, profile = ?, model = ?, icon = ?, updated_at = ? WHERE id = ?',
+  ).run(next.name, next.description, next.profile, next.model, next.icon, next.updated_at, id);
   return next;
+}
+
+/** Projects that have never had an icon looked for get one now, if there is one to find. */
+export function fillMissingIcons(): void {
+  const set = db.prepare('UPDATE projects SET icon = ?, updated_at = ? WHERE id = ?');
+  for (const project of listProjects().filter((p) => p.icon === null)) {
+    const icon = findIcon(project);
+    if (icon) set.run(icon, Date.now(), project.id);
+  }
 }
 
 /** The home folder project, for chats that aren't about one repo and for checking things on the Mac. */

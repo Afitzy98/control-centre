@@ -1,7 +1,9 @@
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { loadAgent } from './agent.js';
+import { ICON_TYPES } from './icons.js';
+import { defaultModel, EFFORTS, modelOptions, refreshModels } from './models.js';
 import { login, logout, isAuthed, requireAuth } from './auth.js';
 import { RESTART_FLAG, config } from './config.js';
 import {
@@ -11,6 +13,7 @@ import {
   deleteProject,
   discoverFolders,
   ensureGeneralProject,
+  fillMissingIcons,
   getProject,
   isGeneral,
   listProjects,
@@ -21,6 +24,8 @@ import { RunManager, type ApprovalDecision, type ChatEvent, type RunEvent } from
 import { readUsage } from './usage.js';
 
 ensureGeneralProject();
+fillMissingIcons();
+void refreshModels();
 
 const runs = new RunManager(await loadAgent());
 const app = express();
@@ -83,6 +88,34 @@ app.get('/api/projects/:id', async (req, res) => {
   res.json({ ...project, general: isGeneral(project), status: await projectStatus(project.path), chats: runs.chats(project.id) });
 });
 
+// A project's logo, for an <img>. Only image types, sandboxed so an SVG can't run script even
+// if opened on its own; the UI adds ?v=<updated_at>, so the short cache never shows a stale one.
+app.get('/api/projects/:id/icon', (req, res) => {
+  const project = getProject(req.params.id);
+  const type = project?.icon ? ICON_TYPES[path.extname(project.icon).toLowerCase()] : undefined;
+  if (!project?.icon || !type) return void res.status(404).json({ error: 'No icon' });
+  let body: Buffer;
+  try {
+    if (statSync(project.icon).size > 2_000_000) return void res.status(413).json({ error: 'Icon too large' });
+    body = readFileSync(project.icon);
+  } catch {
+    return void res.status(404).json({ error: 'Icon file missing' });
+  }
+  res.set({
+    'Content-Type': type,
+    'Content-Security-Policy': 'sandbox',
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'private, max-age=300',
+  });
+  res.send(body);
+});
+
+// The models to offer, as Claude Code lists them, and what "Default" currently runs.
+app.get('/api/models', (_req, res) => {
+  void refreshModels();
+  res.json({ models: modelOptions(), defaultModel: defaultModel(), efforts: EFFORTS });
+});
+
 app.patch('/api/projects/:id', (req, res) => {
   res.json(updateProject(req.params.id, req.body ?? {}));
 });
@@ -108,7 +141,7 @@ app.get('/api/runs', (req, res) => {
 
 // Starts a run. Pass chatId to send a follow-up in an existing chat; projectId can then be left out.
 app.post('/api/runs', (req, res) => {
-  const { projectId, prompt, chatId, profile, model } = req.body ?? {};
+  const { projectId, prompt, chatId, profile, model, effort } = req.body ?? {};
   if (chatId !== undefined && typeof chatId !== 'string') throw new ValidationError('chatId must be a string');
   const chatProjectId = chatId ? runs.chatRuns(chatId)[0]?.project_id : undefined;
   if (chatId && !chatProjectId) throw new ValidationError('Chat not found');
@@ -116,10 +149,14 @@ app.post('/api/runs', (req, res) => {
   const project = id ? getProject(id) : undefined;
   if (!project) throw new ValidationError('Project not found');
   if (profile !== undefined && !PROFILES.includes(profile)) throw new ValidationError('Unknown profile');
+  if (effort !== undefined && effort !== null && effort !== '' && !EFFORTS.includes(effort)) {
+    throw new ValidationError('Unknown effort level');
+  }
   const run = runs.start(project, String(prompt ?? ''), {
     chatId: chatId || undefined,
     profile,
     model: typeof model === 'string' ? model : undefined,
+    effort: effort === undefined ? undefined : effort || null,
   });
   res.status(201).json(run);
 });

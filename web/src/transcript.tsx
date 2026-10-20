@@ -2,6 +2,7 @@ import { Check, ChevronRight, CircleCheck, LoaderCircle, Plus, X } from 'lucide-
 import { useState } from 'react';
 import { api } from './api';
 import { Markdown } from './components';
+import { EFFORT_LABEL, modelName, useModels, type Effort } from './models';
 import type { RunEvent } from './types';
 import { cost, describeTool, duration, shortPath } from './util';
 
@@ -38,11 +39,17 @@ export function buildTranscript(events: RunEvent[]) {
   const approvals = new Map<string, Approval>();
   const resolved = new Set<string>();
   let lastTool: ToolItem | undefined;
+  let model: string | undefined;
+  let effort: string | undefined;
 
   for (const e of events) {
     const d = e.data;
     switch (e.type) {
+      case 'prompt':
+        effort = d.effort ?? undefined;
+        break;
       case 'init':
+        model = d.model;
         blocks.push({ key: `i${e.seq}`, kind: 'init', model: d.model });
         break;
       case 'text':
@@ -81,7 +88,7 @@ export function buildTranscript(events: RunEvent[]) {
       case 'result': {
         const lastText = [...blocks].reverse().find((b) => b.kind === 'text') as { text: string } | undefined;
         const showText = !d.isError && d.result && d.result.trim() !== lastText?.text.trim();
-        blocks.push({ key: `r${e.seq}`, kind: 'result', data: { ...d, showText } });
+        blocks.push({ key: `r${e.seq}`, kind: 'result', data: { ...d, showText, model, effort } });
         break;
       }
       case 'error':
@@ -102,6 +109,7 @@ const DECISION_LABEL: Record<string, string> = {
 
 /** `live`: the run is still going, so an unanswered step is in progress rather than cut off. */
 export function BlockView({ block, base, live = false }: { block: Block; base?: string; live?: boolean }) {
+  const models = useModels();
   switch (block.kind) {
     case 'init':
       return null;
@@ -111,7 +119,8 @@ export function BlockView({ block, base, live = false }: { block: Block; base?: 
       return <Activity tools={block.tools} base={base} live={live} />;
     case 'result': {
       const d = block.data;
-      const stats = [duration(d.durationMs), cost(d.costUsd), d.numTurns ? `${d.numTurns} turns` : ''].filter(Boolean);
+      const ran = d.model ? `${modelName(d.model, models)}${d.effort ? `, ${(EFFORT_LABEL[d.effort as Effort] ?? d.effort).toLowerCase()} effort` : ''}` : '';
+      const stats = [ran, duration(d.durationMs), cost(d.costUsd), d.numTurns ? `${d.numTurns} turns` : ''].filter(Boolean);
       if (d.isError) {
         return (
           <div className="callout bad">

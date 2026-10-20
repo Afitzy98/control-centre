@@ -1,7 +1,7 @@
 import DOMPurify from 'dompurify';
 import { ChevronDown, ChevronRight, CircleAlert, CircleCheck, CirclePause, CircleX, Laptop, LoaderCircle } from 'lucide-react';
 import { marked } from 'marked';
-import { useMemo, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import type { Project, RunStatus } from './types';
 import { hueFor, initials, STATUS_LABEL } from './util';
 
@@ -35,8 +35,33 @@ export function StatusIcon({ status, size = 20 }: { status: RunStatus; size?: nu
   }
 }
 
-/** A project's tile: its monogram, or a laptop for the General project. */
-export function ProjectIcon({ project, size = 40 }: { project: Pick<Project, 'name' | 'general'>; size?: number }) {
+/**
+ * A project's tile: its logo when it has one (served by the API, never inlined), else its
+ * monogram, or a laptop for the General project. A logo that fails to load falls back too.
+ */
+export function ProjectIcon({
+  project,
+  size = 40,
+}: {
+  project: Pick<Project, 'name' | 'general'> & Partial<Pick<Project, 'id' | 'icon' | 'updated_at'>>;
+  size?: number;
+}) {
+  const src = project.id && project.icon ? `/api/projects/${project.id}/icon?v=${project.updated_at ?? 0}` : null;
+  const [failed, setFailed] = useState<string | null>(null);
+  if (src && failed !== src) {
+    return (
+      <img
+        className="project-logo"
+        src={src}
+        alt=""
+        width={size}
+        height={size}
+        style={{ width: size, height: size }}
+        onError={() => setFailed(src)}
+        draggable={false}
+      />
+    );
+  }
   if (!project.general) return <Monogram name={project.name} size={size} />;
   return (
     <span className="monogram general" style={{ width: size, height: size }} aria-hidden>

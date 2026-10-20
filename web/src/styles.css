@@ -1361,6 +1361,311 @@ textarea {
   font-size: 14.5px;
 }
 
+/* A project's own logo, in a tile the same shape as a monogram. */
+.project-logo {
+  flex: none;
+  display: block;
+  border-radius: 26%;
+  object-fit: contain;
+  user-select: none;
+}
+
+.form-cell.stacked input {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  text-align: left;
+  text-align-last: left;
+}
+
+.icon-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* Usage meters: the sidebar footer, and a card on the phone's overview. Red near full, never amber. */
+.meters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 14px;
+}
+
+.meter {
+  min-width: 0;
+}
+
+.meter-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.meter-row b {
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.meter-bar {
+  display: block;
+  height: 5px;
+  margin: 5px 0 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-3);
+}
+
+.meter-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--grad);
+}
+
+.meter.warn .meter-row b,
+.meter.bad .meter-row b {
+  color: var(--red);
+}
+
+.meter.warn .meter-bar i,
+.meter.bad .meter-bar i {
+  background: var(--red);
+}
+
+.meter-when {
+  font-size: 11.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.meters-asof {
+  grid-column: 1 / -1;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.side-usage {
+  margin: 0 -2px;
+  padding: 12px 8px 6px;
+  border-top: 1px solid var(--line);
+}
+
+.home-usage {
+  margin-top: 20px;
+  padding: 14px 16px 12px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+}
+
+.home-usage .meter-row {
+  font-size: 13.5px;
+}
+
+.home-usage .meter-when,
+.home-usage .meters-asof {
+  font-size: 12.5px;
+}
+
+/* Collapsed sidebar: two slim bars, the numbers in the tooltip. */
+@media (min-width: 900px) {
+  :root.side-collapsed .side-usage {
+    grid-template-columns: 1fr;
+    gap: 6px;
+    padding: 12px 6px 6px;
+  }
+
+  :root.side-collapsed .side-usage .meter-row,
+  :root.side-collapsed .side-usage .meter-when,
+  :root.side-collapsed .side-usage .meters-asof {
+    display: none;
+  }
+
+  :root.side-collapsed .side-usage .meter-bar {
+    margin: 0;
+  }
+}
+
+/* The model picker: a popover above its pill on a desk, a sheet from the bottom on a phone. */
+.picker-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.picker-wrap > .select-pill {
+  border: 0;
+  background: none;
+  font-family: inherit;
+}
+
+.picker {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  z-index: 40;
+  width: 360px;
+  max-height: min(560px, 70dvh);
+  overflow-y: auto;
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+}
+
+.picker-scrim {
+  display: none;
+}
+
+.picker-title {
+  padding: 4px 8px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.picker-title + .segmented {
+  margin-top: 2px;
+}
+
+.picker-list + .picker-title {
+  margin-top: 10px;
+}
+
+.picker-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.picker-row.on {
+  background: var(--accent-soft);
+}
+
+.picker-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.picker-row-name {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.picker-row-desc {
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+.picker-check {
+  flex: none;
+  color: var(--accent-ink);
+}
+
+.picker-more summary {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 10px;
+  font-size: 13.5px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.segmented {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.segmented button {
+  min-height: 38px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.segmented button.on {
+  background: var(--grad);
+  color: var(--on-accent);
+  box-shadow: var(--glow);
+}
+
+.picker-hint {
+  padding: 8px 8px 0;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.picker-done {
+  display: none;
+}
+
+@media (max-width: 899.98px) {
+  .picker-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 70;
+    background: rgba(5, 4, 10, 0.55);
+  }
+
+  .picker {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 71;
+    width: auto;
+    max-height: 82dvh;
+    padding: 14px 14px calc(14px + env(safe-area-inset-bottom));
+    border-radius: 22px 22px 0 0;
+    border-width: 1px 0 0;
+  }
+
+  .segmented button {
+    min-height: 44px;
+  }
+
+  .picker-done {
+    display: flex;
+    width: 100%;
+    margin-top: 14px;
+  }
+}
+
 /* --- Chat ------------------------------------------------------------------------- */
 
 .chat {
@@ -1985,6 +2290,12 @@ pre.out.failed {
   cursor: pointer;
 }
 
+.usage-icon {
+  display: none;
+  flex: none;
+  color: var(--text-3);
+}
+
 .usage-chip {
   display: inline-flex;
   align-items: center;
@@ -2111,10 +2422,11 @@ pre.out.failed {
 }
 
 @media (max-width: 899.98px) {
-  /* Permissions, model and both usage pills share one line at 390px. */
+  /* Permissions, model and usage share one line at 390px: usage drops its names for a gauge. */
   .composer-options {
     padding: 0;
     gap: 0;
+    flex-wrap: nowrap;
   }
 
   .composer-options .select-pill {
@@ -2123,16 +2435,26 @@ pre.out.failed {
   }
 
   .composer-options .select-pill > svg:first-child,
-  .usage-meter {
+  .usage-meter,
+  .usage-name,
+  .pick-default {
     display: none;
   }
 
+  .composer-options .picker-wrap {
+    min-width: 0;
+  }
+
+  .usage-icon {
+    display: block !important;
+  }
+
   .usage-pills {
-    gap: 4px;
+    gap: 3px;
   }
 
   .usage-chip {
-    padding: 2px 7px;
+    padding: 2px 6px;
     font-size: 11.5px;
   }
 
@@ -2279,6 +2601,15 @@ pre.out.failed {
 
 /* Hover only where there is a pointer that hovers: on a phone a tap would leave it lit. */
 @media (hover: hover) {
+  .picker-row:hover {
+    background: var(--surface-3);
+  }
+
+  .segmented button:not(.on):hover {
+    color: var(--text);
+    background: var(--surface-2);
+  }
+
   .side-row:hover {
     background: var(--surface-2);
     color: var(--text);

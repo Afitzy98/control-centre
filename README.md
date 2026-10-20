@@ -117,13 +117,16 @@ server/src/
   auth.ts         Tailscale identity, optional token login and Bearer header
   db.ts           SQLite schema (projects, runs, events, kv)
   usage.ts        the subscription's session and weekly use, from each run's rate_limit_event
+  models.ts       the models and effort levels Claude Code offers, cached
+  icons.ts        project logos: the icons folder, detection in the repo, safe serving
   agent.ts        SDK entry point (fake-agent.ts when FAKE_AGENT=1)
 web/src/
   shell.tsx       sidebar (a drawer on a phone), phone top bar, shared project and live-run data
   pages/          Home, ProjectPage, ProjectSettings, ChatPage (and new chat), AddProject
   transcript.tsx  turns a run's events into text, tool steps, approvals and the result
   Composer.tsx    the message box: dictation, send or stop, permission mode, model
-  Usage.tsx       session and weekly usage pills under the composer
+  Usage.tsx       session and weekly usage: sidebar footer, phone overview, composer pills
+  ModelPicker.tsx model and effort, as in Claude Code's /model
   Logo.tsx        the logo tile, same drawing as public/icon.svg
   components.tsx  lists, monograms, status icons, select pills, markdown rendering
 scripts/service.sh  launchd install and management
@@ -156,7 +159,9 @@ curl -X POST .../api/runs/<runId>/approvals/<approvalId> -H "Authorization: Bear
   -H 'Content-Type: application/json' -d '{"decision":"allow"}'
 ```
 
-Other endpoints: `GET /api/projects`, `POST /api/projects {path}`, `GET /api/projects/:id` (with its chats), `GET /api/chats/:id` (its runs), `GET /api/runs` (`?projectId=`, `?live=1`), `GET /api/runs/:id`, `POST /api/runs/:id/stop`, `GET /api/usage` (the subscription's session and weekly use, as the latest run reported it).
+Other endpoints: `GET /api/projects`, `POST /api/projects {path}`, `GET /api/projects/:id` (with its chats), `GET /api/chats/:id` (its runs), `GET /api/runs` (`?projectId=`, `?live=1`), `GET /api/runs/:id`, `POST /api/runs/:id/stop`, `GET /api/usage` (the subscription's session and weekly use, as the latest run reported it), `GET /api/models` (models and effort levels to offer), `GET /api/projects/:id/icon`. `POST /api/runs` also takes `effort` (`low`, `medium`, `high`, `xhigh` or `max`).
+
+Project logos are found automatically (`branding/*logo*`, `public/favicon.svg`, `public/icon.svg`, `app/icon.svg`, `static/icon.svg`), or put one at `DATA_DIR/icons/<project-name>.svg`, or set a path in the project's settings.
 
 ## Ideas for next steps
 
