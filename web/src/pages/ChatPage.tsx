@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { api, usePolled } from '../api';
+import { api, ApiError, usePolled } from '../api';
 import { ChevronRight } from 'lucide-react';
 import { Dots, Markdown, ProjectIcon, SelectPill, Skeleton } from '../components';
 import { Composer } from '../Composer';
@@ -246,7 +246,14 @@ export function ChatPage({ id }: { id: string }) {
             onStop={() => api(`/runs/${last.runId}/stop`, { method: 'POST' })}
             onSend={async ({ prompt, profile, model, effort, fast }) => {
               // Joins the running agent at its next step, or starts the chat's next run.
-              await api(`/chats/${id}/messages`, { body: { text: prompt, profile, model, effort, fast } });
+              try {
+                await api(`/chats/${id}/messages`, { body: { text: prompt, profile, model, effort, fast } });
+              } catch (e) {
+                // A server still on a build from before this route (its restart is waiting on a
+                // run) answers with the catch-all 404; reply the older way, as a follow-up run.
+                if (!(e instanceof ApiError && e.status === 404 && e.message === 'Not found')) throw e;
+                await api(`/runs`, { body: { chatId: id, prompt, profile, model, effort } });
+              }
               follow();
             }}
           />
