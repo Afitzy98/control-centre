@@ -128,7 +128,41 @@ interface Line {
   text: string;
   /** The natural voice's audio for it, as an object URL; null if it couldn't be made. */
   audio?: Promise<string | null>;
+  /** How loud it is, LEVEL_RATE times a second, 0 to 1: what the call's animation follows. */
+  levels?: Float32Array;
   cancel?: () => void;
+}
+
+const LEVEL_RATE = 60;
+
+/** The loudness of a 16-bit mono WAV over time, from its samples. */
+function envelope(wav: ArrayBuffer): Float32Array {
+  const view = new DataView(wav);
+  const rate = wav.byteLength > 44 ? view.getUint32(24, true) : 24000;
+  const samples = new Int16Array(wav, 44, Math.floor((wav.byteLength - 44) / 2));
+  const frame = Math.max(1, Math.round(rate / LEVEL_RATE));
+  const out = new Float32Array(Math.ceil(samples.length / frame));
+  for (let f = 0; f < out.length; f++) {
+    let sum = 0;
+    const end = Math.min(samples.length, (f + 1) * frame);
+    for (let i = f * frame; i < end; i++) sum += (samples[i] / 32768) ** 2;
+    // Speech sits well below full scale: lift it so a normal voice fills most of the range.
+    out[f] = Math.min(1, Math.sqrt(sum / (end - f * frame)) / 0.16);
+  }
+  return out;
+}
+
+/**
+ * On an iPhone, once the mic has been used the page's audio goes to the earpiece, quietly, as on a
+ * phone call. Say what's happening, so a reply plays from the loudspeaker and listening still works.
+ */
+export function setAudioSession(type: 'playback' | 'play-and-record' | 'auto'): void {
+  try {
+    const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
+    if (session && session.type !== type) session.type = type;
+  } catch {
+    // not supported here
+  }
 }
 
 /** How long to wait for a sentence from the Mac before saying it in the device's voice instead. */
@@ -153,12 +187,32 @@ export class Speaker {
   voice = savedVoice();
   /** The natural voice failed this call, so the device's is used. */
   fellBack = false;
+  /** Why the phone last failed to play the natural voice, if it did. */
+  problem: string | null = null;
   /** Called when `busy` or `fellBack` changes, and with each sentence as it starts. */
   onChange?: () => void;
   onSentence?: (text: string) => void;
 
   get busy(): boolean {
     return !!this.current || this.lines.length > 0;
+  }
+
+  /**
+   * How loud the voice is now (0 to 1), or `ago` seconds earlier, for the call's animation. The
+   * natural voice's comes from its audio; the device's own voice gives none, so it's made up.
+   */
+  level(ago = 0): number {
+    const line = this.current;
+    if (!line) return 0;
+    if (line.levels && player && !player.paused) {
+      const i = Math.floor((player.currentTime - ago) * LEVEL_RATE);
+      return i < 0 ? 0 : (line.levels[Math.min(i, line.levels.length - 1)] ?? 0);
+    }
+    if (!line.audio && speechSynthesis.speaking) {
+      const t = performance.now() / 1000 - ago;
+      return 0.5 + 0.3 * Math.sin(t * 11) * Math.sin(t * 3.1);
+    }
+    return 0;
   }
 
   private get natural(): boolean {
@@ -228,7 +282,9 @@ export class Speaker {
     })
       .then(async (res) => {
         if (!res.ok) throw new Error(String(res.status));
-        return URL.createObjectURL(await res.blob());
+        const wav = await res.arrayBuffer();
+        line.levels = envelope(wav);
+        return URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
       })
       .catch(() => {
         // Not cancelled, so the Mac couldn't make it: use the device's voice for the rest of the call.
@@ -255,15 +311,35 @@ export class Speaker {
         URL.revokeObjectURL(url);
         this.next(line);
       };
-      player.onended = done;
-      player.onerror = done;
-      player.src = url;
-      player.play().then(
-        () => this.current === line && this.onSentence?.(line.text),
+      const audio = player;
+      const giveUp = (why: string) => {
+        URL.revokeObjectURL(url);
+        if (this.current !== line) return;
+        audio.pause();
+        // Whatever stops it will likely stop the next sentence too: use the device's voice from here.
+        this.problem = why;
+        this.fellBack = true;
+        this.onChange?.();
+        this.sayOnDevice(line);
+      };
+      audio.onended = done;
+      audio.onerror = () => giveUp('The phone couldn’t play the voice');
+      audio.src = url;
+      setAudioSession('playback');
+      audio.play().then(
         () => {
-          URL.revokeObjectURL(url);
-          if (this.current === line) this.sayOnDevice(line);
+          if (this.current !== line) return;
+          this.onSentence?.(line.text);
+          // Playing but going nowhere: the phone is holding the audio back. Check it keeps moving.
+          let last = -1;
+          const watch = window.setInterval(() => {
+            if (this.current !== line) return clearInterval(watch);
+            if (audio.currentTime > last) return void (last = audio.currentTime);
+            clearInterval(watch);
+            giveUp('The phone held the voice back');
+          }, 1500);
         },
+        (err: Error) => giveUp(`The phone wouldn’t play the voice (${err.name})`),
       );
     });
   }

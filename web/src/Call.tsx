@@ -11,6 +11,7 @@ import {
   saveVoice,
   Speaker,
   speakableEnd,
+  setAudioSession,
   SpeechRecognition,
   toSpeech,
 } from './speech';
@@ -19,7 +20,7 @@ import type { ChatEvent } from './types';
 import { describeTool, shortPath } from './util';
 
 /** How long a pause ends what you're saying and sends it. */
-const PAUSE_MS = 1500;
+const PAUSE_MS = 2000;
 /** A beat after the agent stops talking before listening, so the mic doesn't catch its last word. */
 const LISTEN_DELAY_MS = 350;
 
@@ -112,6 +113,8 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
   const [voices, setVoices] = useState<{ id: string; name: string; accent: string }[] | null>(null);
   const [voice, setVoice] = useState('');
   const [fellBack, setFellBack] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const orbRef = useRef<HTMLDivElement>(null);
 
   const speaker = useRef<Speaker>(null as unknown as Speaker);
   speaker.current ??= new Speaker();
@@ -163,6 +166,7 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
     s.onChange = () => {
       setSpeaking(s.busy);
       setFellBack(s.fellBack);
+      setProblem(s.problem);
       // The agent spoke first: a tap to add something that went unused lapses.
       if (s.busy) talkNow.current = false;
       reconcile();
@@ -205,6 +209,28 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
     s.cancel();
     s.say(id === DEVICE_VOICE ? 'This is your phone’s voice.' : `Hi, I’m ${voices?.find((v) => v.id === id)?.name ?? 'here'}.`);
   }
+
+  // While the agent talks, the circle follows its voice: it swells with each word, and the bars
+  // inside rise and fall with how loud it is now and a moment ago.
+  useEffect(() => {
+    const el = orbRef.current;
+    if (!speaking || !el) return;
+    let frame = 0;
+    let smooth = 0;
+    const tick = () => {
+      const s = speaker.current;
+      const now = s.level();
+      smooth += (now - smooth) * (now > smooth ? 0.5 : 0.18);
+      el.style.setProperty('--level', smooth.toFixed(3));
+      [0.06, 0.12, 0.18, 0.24].forEach((ago, i) => el.style.setProperty(`--l${i + 1}`, s.level(ago).toFixed(3)));
+      frame = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => {
+      cancelAnimationFrame(frame);
+      el.style.setProperty('--level', '0');
+    };
+  }, [speaking]);
 
   function say(markdown: string) {
     for (const line of toSpeech(markdown)) speaker.current.say(line);
@@ -271,11 +297,12 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
   useEffect(() => reconcile());
 
   function stopListening() {
-    const r = rec.current;
+    const turn = rec.current;
     rec.current = null;
     setListening(false);
     setHeard('');
     speaker.current.hold(false);
+    const r = turn?.r;
     if (!r) return;
     r.onresult = r.onerror = r.onend = null;
     try {
@@ -285,72 +312,91 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
     }
   }
 
+
   function startListening(delay = LISTEN_DELAY_MS) {
-    if (!SpeechRecognition) return;
+    const Recognition = SpeechRecognition;
+    if (!Recognition) return;
     const blocked = recognitionBlocked();
     if (blocked) return void (setError(blocked), setMuted(true));
-    const r = new SpeechRecognition();
-    rec.current = r;
+    // One turn of yours, which may span several recognizers: Safari's stops by itself after a
+    // breath or a minute, and a new one carries on. Only a pause (or a tap) ends the turn.
+    const turn: { r: any; sendNow: () => void } = { r: null, sendNow: () => {} };
+    rec.current = turn;
     setListening(true);
-    r.continuous = true;
-    r.interimResults = true;
-    r.lang = navigator.language;
-    let text = '';
+    let before = ''; // what earlier recognizers in this turn heard
+    let current = ''; // what this one has heard
     let pause = 0;
-    const began = Date.now();
+    const heardSoFar = () => [before, current].filter(Boolean).join(' ').trim();
 
     const done = () => {
       clearTimeout(pause);
-      if (rec.current !== r) return;
-      const words = text.trim();
+      if (rec.current !== turn) return;
+      const words = heardSoFar();
       stopListening();
       if (words) void finish(words);
     };
-    r.sendNow = done;
-    r.onresult = (e: any) => {
-      quickEnds.current = 0;
-      text = '';
-      for (let i = 0; i < e.results.length; i++) text += e.results[i][0].transcript;
-      setHeard(text.trim());
-      // Anything the agent says while you're talking waits until you've finished.
-      if (text.trim()) speaker.current.hold(true);
-      clearTimeout(pause);
-      pause = window.setTimeout(done, PAUSE_MS);
-    };
-    r.onerror = (e: any) => {
-      if (e.error === 'no-speech' || e.error === 'aborted') return; // onend follows and restarts
-      clearTimeout(pause);
-      stopListening();
-      setMuted(true);
-      setError(recognitionError(e.error));
-    };
-    // Recognition stops by itself after a silence, or a minute: carry on listening.
-    r.onend = () => {
-      if (rec.current !== r) return;
-      if (text.trim()) return done();
-      rec.current = null;
-      setListening(false);
-      // Ending straight away again and again means it can't listen here: stop trying.
-      if (Date.now() - began >= 1500) quickEnds.current = 0;
-      else if (++quickEnds.current > 3) {
+    turn.sendNow = done;
+
+    const listen = (wait: number) => {
+      const r = new Recognition();
+      turn.r = r;
+      r.continuous = true;
+      r.interimResults = true;
+      r.lang = navigator.language;
+      const began = Date.now();
+      r.onresult = (e: any) => {
         quickEnds.current = 0;
-        latest.current.muted = true;
-        return void setMuted(true);
-      }
-      reconcile();
-    };
-    const begin = () => {
-      if (rec.current !== r) return;
-      try {
-        r.start();
-      } catch {
+        // Safari sometimes repeats what it already heard at the start of the next result.
+        let text = '';
+        for (let i = 0; i < e.results.length; i++) {
+          const part = String(e.results[i][0].transcript).trim();
+          if (!part) continue;
+          text = text && part.toLowerCase().startsWith(text.toLowerCase()) ? part : text ? `${text} ${part}` : part;
+        }
+        current = text;
+        const all = heardSoFar();
+        setHeard(all);
+        // Anything the agent says while you're talking waits until you've finished.
+        if (all) speaker.current.hold(true);
+        clearTimeout(pause);
+        pause = window.setTimeout(done, PAUSE_MS);
+      };
+      r.onerror = (e: any) => {
+        if (e.error === 'no-speech' || e.error === 'aborted') return; // onend follows and carries on
+        clearTimeout(pause);
         stopListening();
         setMuted(true);
-        setError('The mic couldn’t start. Tap the circle to try again.');
-      }
+        setError(recognitionError(e.error));
+      };
+      r.onend = () => {
+        if (rec.current !== turn || turn.r !== r) return;
+        before = heardSoFar();
+        current = '';
+        // Ending straight away again and again, with nothing heard, means it can't listen here.
+        if (Date.now() - began >= 1500 || before) quickEnds.current = 0;
+        else if (++quickEnds.current > 3) {
+          quickEnds.current = 0;
+          stopListening();
+          latest.current.muted = true;
+          return void setMuted(true);
+        }
+        listen(0);
+      };
+      const begin = () => {
+        if (rec.current !== turn || turn.r !== r) return;
+        setAudioSession('play-and-record');
+        try {
+          r.start();
+        } catch {
+          stopListening();
+          setMuted(true);
+          setError('The mic couldn’t start. Tap the circle to try again.');
+        }
+      };
+      if (wait) window.setTimeout(begin, wait);
+      else begin();
     };
-    if (delay) window.setTimeout(begin, delay);
-    else begin();
+    listen(delay);
   }
 
   async function finish(words: string) {
@@ -466,22 +512,26 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
       </header>
 
       <div className="call-center">
-        <button type="button" className="call-orb" ref={syncAnimations} key={phase} onClick={tapOrb} aria-label={hint || PHASE_LABEL[phase]}>
-          {phase === 'thinking' || phase === 'sending' ? (
-            <Dots />
-          ) : phase === 'speaking' ? (
-            <span className="call-bars" aria-hidden>
-              <i />
-              <i />
-              <i />
-              <i />
-            </span>
-          ) : phase === 'muted' ? (
-            <MicOff size={40} />
-          ) : (
-            <AudioLines size={40} />
-          )}
-        </button>
+        <div className="call-orb-wrap" ref={orbRef}>
+          <button type="button" className="call-orb" ref={syncAnimations} key={phase} onClick={tapOrb} aria-label={hint || PHASE_LABEL[phase]}>
+            {phase === 'thinking' || phase === 'sending' ? (
+              <Dots />
+            ) : phase === 'speaking' ? (
+              // The middle bar is the voice now; the outer ones follow a beat behind.
+              <span className="call-bars" aria-hidden>
+                <i style={{ ['--b' as string]: 'var(--l3)' }} />
+                <i style={{ ['--b' as string]: 'var(--l1)' }} />
+                <i style={{ ['--b' as string]: 'var(--level)' }} />
+                <i style={{ ['--b' as string]: 'var(--l2)' }} />
+                <i style={{ ['--b' as string]: 'var(--l4)' }} />
+              </span>
+            ) : phase === 'muted' ? (
+              <MicOff size={40} />
+            ) : (
+              <AudioLines size={40} />
+            )}
+          </button>
+        </div>
         <p className={`call-caption ${heard && (phase === 'listening' || phase === 'approval' || phase === 'sending') ? 'is-you' : ''}`} aria-live="polite">
           {caption}
         </p>
@@ -495,7 +545,9 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
       {pending && <CallApproval key={pending.approval.approvalId} pending={pending} base={base} />}
 
       <p className="call-hint">
-        {fellBack && voice !== DEVICE_VOICE
+        {problem && voice !== DEVICE_VOICE
+          ? `${problem}, so this is your phone’s voice.`
+          : fellBack && voice !== DEVICE_VOICE
           ? 'The natural voice isn’t available right now, so this is your phone’s.'
           : hint ||
             (voiceTip && voice === DEVICE_VOICE && phase === 'thinking'
