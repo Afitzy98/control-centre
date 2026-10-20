@@ -20,7 +20,7 @@ import {
   projectStatus,
   updateProject,
 } from './projects.js';
-import { RunManager, type ApprovalDecision, type ChatEvent, type RunEvent } from './runs.js';
+import { RunManager, type ApprovalDecision, type ChatEvent, type RunEvent, type TransientEvent } from './runs.js';
 import { readUsage } from './usage.js';
 
 ensureGeneralProject();
@@ -141,7 +141,7 @@ app.get('/api/runs', (req, res) => {
 
 // Starts a run. Pass chatId to send a follow-up in an existing chat; projectId can then be left out.
 app.post('/api/runs', (req, res) => {
-  const { projectId, prompt, chatId, profile, model, effort } = req.body ?? {};
+  const { projectId, prompt, chatId, profile, model, effort, fast } = req.body ?? {};
   if (chatId !== undefined && typeof chatId !== 'string') throw new ValidationError('chatId must be a string');
   const chatProjectId = chatId ? runs.chatRuns(chatId)[0]?.project_id : undefined;
   if (chatId && !chatProjectId) throw new ValidationError('Chat not found');
@@ -157,6 +157,7 @@ app.post('/api/runs', (req, res) => {
     profile,
     model: typeof model === 'string' ? model : undefined,
     effort: effort === undefined ? undefined : effort || null,
+    fast: typeof fast === 'boolean' ? fast : undefined,
   });
   res.status(201).json(run);
 });
@@ -187,7 +188,7 @@ app.post('/api/chats/:id/messages', (req, res) => {
   if (!chatRuns.length) return void res.status(404).json({ error: 'Chat not found' });
   const project = getProject(chatRuns[0].project_id);
   if (!project) throw new ValidationError('Project not found');
-  const { text, profile, model, effort } = req.body ?? {};
+  const { text, profile, model, effort, fast } = req.body ?? {};
   if (profile !== undefined && !PROFILES.includes(profile)) throw new ValidationError('Unknown profile');
   if (effort !== undefined && effort !== null && effort !== '' && !EFFORTS.includes(effort)) {
     throw new ValidationError('Unknown effort level');
@@ -196,6 +197,7 @@ app.post('/api/chats/:id/messages', (req, res) => {
     profile,
     model: typeof model === 'string' ? model : undefined,
     effort: effort === undefined ? undefined : effort || null,
+    fast: typeof fast === 'boolean' ? fast : undefined,
   });
   res.status(201).json(result.run ? { run: result.run } : { queued: true, eventId: result.eventId });
 });
@@ -285,14 +287,27 @@ app.get('/api/chats/:id/events', (req, res) => {
     res.write(`id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`);
   };
 
-  const buffered: ChatEvent[] = [];
+  // Live output deltas aren't stored: no id line, so Last-Event-ID only ever names stored events.
+  // Each carries its block and offset, so the client can drop text it already has.
+  const sendTransient = (event: TransientEvent) => res.write(`data: ${JSON.stringify({ ...event, transient: true })}\n\n`);
+
+  const buffered: (ChatEvent | TransientEvent)[] = [];
   let replaying = true;
   const unsubscribe = runs.subscribeChat(chatId, (e) => (replaying ? buffered.push(e) : send(e)));
+  const unsubscribeTransient = runs.subscribeTransient(chatId, (e) => (replaying ? buffered.push(e) : sendTransient(e)));
   for (const event of runs.chatEvents(chatId, lastSent)) send(event);
+  // Then the block being written now, in full: a reconnect picks up mid-sentence.
+  for (const draft of runs.drafts(chatId)) sendTransient(draft);
   replaying = false;
-  for (const event of buffered) send(event);
+  for (const event of buffered) {
+    if ('id' in event) send(event);
+    else sendTransient(event);
+  }
 
-  keepAlive(res, unsubscribe);
+  keepAlive(res, () => {
+    unsubscribe();
+    unsubscribeTransient();
+  });
 });
 
 app.use('/api', (_req, res) => {

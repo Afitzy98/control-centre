@@ -1,7 +1,7 @@
-import { ArrowUp, Mic, ShieldCheck, Square } from 'lucide-react';
+import { ArrowUp, Mic, ShieldCheck, Square, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { SelectPill, syncAnimations } from './components';
-import type { Effort } from './models';
+import { FAST_HINT, type Effort } from './models';
 import { ModelPicker } from './ModelPicker';
 import type { Profile } from './types';
 import { UsagePills } from './Usage';
@@ -14,26 +14,64 @@ const hasKeyboard = () => window.matchMedia('(hover: hover) and (pointer: fine)'
 const SpeechRecognition: (new () => any) | undefined =
   typeof window === 'undefined' ? undefined : (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
+// iPhone browsers other than Safari expose the speech API but can't use it.
+const IOS_OTHER = typeof navigator === 'undefined' ? null : /CriOS|FxiOS|EdgiOS/.exec(navigator.userAgent)?.[0];
+const IOS_BROWSER: Record<string, string> = { CriOS: 'Chrome', FxiOS: 'Firefox', EdgiOS: 'Edge' };
+const IS_IOS = typeof navigator !== 'undefined' && /iPhone|iPad|iPod/.test(navigator.userAgent);
+
+/** What went wrong, in a sentence or two, with what to do about it. */
+function dictationError(code: string): string | null {
+  switch (code) {
+    case 'not-allowed':
+      return IS_IOS
+        ? 'Microphone permission is off for this site. In Safari: aA → Website Settings → Microphone → Allow.'
+        : 'Microphone permission is off for this site. Allow it in your browser’s site settings, then try again.';
+    case 'service-not-allowed':
+      return IS_IOS
+        ? 'Speech recognition isn’t available. Turn on Settings → General → Keyboard → Enable Dictation, and use Safari: other browsers often can’t.'
+        : 'Speech recognition isn’t available in this browser.';
+    case 'no-speech':
+    case 'aborted':
+      return null; // nothing heard, or stopped on purpose: no message needed
+    case 'network':
+      return 'Dictation needs a connection to the speech service. Try again.';
+    default:
+      return 'Dictation stopped. Tap the mic to try again.';
+  }
+}
+
 /** Dictation into a text field: the live transcript is appended to what was there when it started. */
 function useDictation(text: string, setText: (text: string) => void) {
   const [listening, setListening] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const recRef = useRef<any>(null);
 
+  // Fully stop: drop late results (so a sent message doesn't come back into the cleared box),
+  // abort, and turn the mic off, so it never shows "Listening" beside an error.
   const stop = useCallback(() => {
     const rec = recRef.current;
-    if (!rec) return;
-    // Drop any late result, so a sent message doesn't come back into the cleared box.
-    rec.onresult = null;
-    rec.abort();
     recRef.current = null;
     setListening(false);
+    if (!rec) return;
+    rec.onresult = null;
+    rec.onerror = null;
+    rec.onend = null;
+    try {
+      rec.abort();
+    } catch {
+      // already stopped
+    }
   }, []);
 
   useEffect(() => stop, [stop]);
 
   function start() {
     if (!SpeechRecognition) return;
+    if (IOS_OTHER) {
+      setError(`${IOS_BROWSER[IOS_OTHER]} on iPhone can’t use speech recognition. Open this page in Safari, or use the mic key on your keyboard.`);
+      return;
+    }
+    stop();
     setError(null);
     const base = text;
     const rec = new SpeechRecognition();
@@ -47,33 +85,30 @@ function useDictation(text: string, setText: (text: string) => void) {
       if (heard) setText(base && !/\s$/.test(base) ? `${base} ${heard}` : base + heard);
     };
     rec.onerror = (e: any) => {
-      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-        setError('Microphone access is blocked. Allow it for this site in your browser settings, then try again.');
-      } else if (e.error !== 'no-speech' && e.error !== 'aborted') {
-        setError('Dictation stopped. Tap the mic to try again.');
-      }
+      stop();
+      setError(dictationError(e.error));
     };
     rec.onend = () => {
-      if (recRef.current === rec) recRef.current = null;
-      setListening(false);
+      if (recRef.current === rec) stop();
     };
     recRef.current = rec;
     try {
       rec.start();
       setListening(true);
     } catch {
-      recRef.current = null;
-      setError('Dictation could not start. Try again.');
+      stop();
+      setError('Dictation couldn’t start. Try again.');
     }
   }
 
-  return { supported: Boolean(SpeechRecognition), listening, error, start, stop };
+  return { supported: Boolean(SpeechRecognition), listening, error, start, stop, dismiss: () => setError(null) };
 }
 
 interface Props {
   profile: Profile;
   model: string | null;
   effort?: Effort | null;
+  fast?: boolean;
   placeholder: string;
   autoFocus?: boolean;
   /** The agent is busy: you can type ahead, and Send becomes Stop. */
@@ -82,7 +117,7 @@ interface Props {
   /** Starters shown while the box is empty; tapping one fills it in. */
   suggestions?: string[];
   /** Resolves once the message is accepted; throw to keep the text and show the error. */
-  onSend: (message: { prompt: string; profile: Profile; model: string; effort: Effort | '' }) => Promise<void>;
+  onSend: (message: { prompt: string; profile: Profile; model: string; effort: Effort | ''; fast: boolean }) => Promise<void>;
 }
 
 /** The message box for new chats and follow-ups: text, dictation, send or stop, then permissions, model and usage. */
@@ -90,6 +125,7 @@ export function Composer({
   profile: initialProfile,
   model: initialModel,
   effort: initialEffort,
+  fast: initialFast = false,
   placeholder,
   autoFocus,
   working = false,
@@ -101,6 +137,7 @@ export function Composer({
   const [profile, setProfile] = useState<Profile>(initialProfile);
   const [model, setModel] = useState(initialModel ?? '');
   const [effort, setEffort] = useState<Effort | ''>(initialEffort ?? '');
+  const [fast, setFast] = useState(initialFast);
   const [keyboard] = useState(hasKeyboard);
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -134,7 +171,7 @@ export function Composer({
     setBusy(true);
     setError(null);
     try {
-      await onSend({ prompt, profile, model, effort });
+      await onSend({ prompt, profile, model, effort, fast });
       setPrompt('');
     } catch (err) {
       setError((err as Error).message);
@@ -176,7 +213,22 @@ export function Composer({
 
   return (
     <form className="composer" onSubmit={submit}>
-      {message && <p className="error-text">{message}</p>}
+      {message && (
+        <div className="composer-note" role="alert">
+          <p>{message}</p>
+          <button
+            type="button"
+            className="note-close"
+            aria-label="Dismiss"
+            onClick={() => {
+              setError(null);
+              dictation.dismiss();
+            }}
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
       {suggestions && !prompt && (
         <div className="chips">
           {suggestions.map((q) => (
@@ -229,11 +281,23 @@ export function Composer({
         <ModelPicker
           model={model}
           effort={effort}
+          fast={fast}
+          onFast={setFast}
           onChange={(next) => {
             setModel(next.model);
             setEffort(next.effort);
           }}
         />
+        <button
+          type="button"
+          className={`select-pill fast-toggle desk-only ${fast ? 'on' : ''}`}
+          aria-pressed={fast}
+          onClick={() => setFast(!fast)}
+          title={`Fast mode: ${FAST_HINT}`}
+        >
+          <Zap size={14} aria-hidden />
+          Fast
+        </button>
         <UsagePills refreshKey={working} />
       </div>
     </form>

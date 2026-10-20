@@ -43,6 +43,43 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
 
   const assistant = (content: unknown[]) =>
     msg({ type: 'assistant', parent_tool_use_id: null, session_id: sessionId, message: { content } });
+  // Partial messages, when asked for: a thinking phase with a summary, then the text word by word.
+  const thinkMs = Number(process.env.FAKE_AGENT_THINK_MS ?? 1500);
+  const partial = Boolean(options.includePartialMessages);
+  const stream = (event: Record<string, unknown>) => msg({ type: 'stream_event', parent_tool_use_id: null, session_id: sessionId, uuid: randomUUID(), event });
+  const THOUGHTS = [
+    'Looking at how the config is loaded and where the port comes from. The tests should tell me whether anything depends on 3000.',
+    'The edit is small. Checking the tests cover the fallback before running them.',
+    'Weighing whether this needs more than one file. Probably not: one module owns the setting.',
+  ];
+  let thoughts = 0;
+  async function* chunks(kind: 'thinking' | 'text', text: string, ms: number): AsyncGenerator<SDKMessage> {
+    const parts = text.match(/\S+\s*/g) ?? [text];
+    for (const part of parts) {
+      yield stream({ type: 'content_block_delta', index: kind === 'thinking' ? 0 : 1, delta: kind === 'thinking' ? { type: 'thinking_delta', thinking: part } : { type: 'text_delta', text: part } });
+      await sleep(ms / parts.length);
+    }
+  }
+  /** The model starting a message: a beat of thinking, streamed as a summary. */
+  async function* startMessage(): AsyncGenerator<SDKMessage> {
+    if (!partial) return;
+    yield stream({ type: 'message_start', message: { id: `msg_${randomUUID().slice(0, 8)}` } });
+    yield stream({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } });
+    await sleep(thinkMs * 0.3);
+    yield* chunks('thinking', THOUGHTS[thoughts++ % THOUGHTS.length], thinkMs * 0.7);
+    yield stream({ type: 'content_block_stop', index: 0 });
+  }
+  /** Text, streamed word by word, then stored whole. */
+  async function* say(text: string): AsyncGenerator<SDKMessage> {
+    yield* startMessage();
+    if (partial) {
+      yield stream({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } });
+      yield* chunks('text', text, Math.min(2500, text.length * 18));
+      yield stream({ type: 'content_block_stop', index: 1 });
+    }
+    yield assistant([{ type: 'text', text }]);
+  }
+
   const toolResult = (id: string, content: string, isError = false) =>
     msg({ type: 'user', parent_tool_use_id: null, session_id: sessionId, message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }] } });
 
@@ -58,17 +95,18 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
   const heard: string[] = [];
   async function* tool(name: string, input: Record<string, unknown>, output: string): AsyncGenerator<SDKMessage> {
     const id = randomUUID();
+    yield* startMessage();
     yield assistant([{ type: 'tool_use', id, name, input }]);
     await sleep(stepMs);
     yield toolResult(id, output);
     for (const text of await boundary(id)) {
       heard.push(text);
-      yield assistant([{ type: 'text', text: `Noted, you said: “${text}”. I'll take that into account as I go.` }]);
+      yield* say(`Noted, you said: “${text}”. I'll take that into account as I go.`);
     }
   }
 
   async function* firstTurn(prompt: string): AsyncGenerator<SDKMessage, string> {
-    yield assistant([{ type: 'text', text: `I'll look at how the project is laid out first, then make the change for: **${prompt.slice(0, 60)}**.` }]);
+    yield* say(`I'll look at how the project is laid out first, then make the change for: **${prompt.slice(0, 60)}**.`);
     yield* tool('Glob', { pattern: 'src/**/*.ts' }, 'src/index.ts\nsrc/config.ts\nsrc/routes/health.ts');
     yield* tool('Read', { file_path: `${cwd}/src/config.ts` }, 'export const config = { port: 3000 };');
     yield* tool('Grep', { pattern: 'PORT', path: `${cwd}/src` }, 'src/index.ts:4: const port = process.env.PORT');
@@ -80,6 +118,7 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
 
     const bashId = randomUUID();
     const bashInput = { command: 'npm test -- --run', description: 'Run the test suite' };
+    yield* startMessage();
     yield assistant([{ type: 'tool_use', id: bashId, name: 'Bash', input: bashInput }]);
     let allowed = options.permissionMode === 'bypassPermissions';
     if (!allowed && options.permissionMode !== 'dontAsk' && options.canUseTool) {
@@ -99,17 +138,21 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
     const summary = allowed
       ? `Done. The port now comes from \`PORT\` with 3000 as the fallback.\n\n- Changed \`src/config.ts\`\n- All 5 tests pass${also}`
       : `I changed \`src/config.ts\` but skipped the tests because you denied the command.${also}`;
-    yield assistant([{ type: 'text', text: summary }]);
+    yield* say(summary);
     return summary;
   }
 
   async function* laterTurn(prompt: string): AsyncGenerator<SDKMessage, string> {
-    yield assistant([{ type: 'text', text: `Picking up your message: **${prompt.slice(0, 80)}**` }]);
+    yield* say(`Picking up your message: **${prompt.slice(0, 80)}**`);
     yield* tool('Read', { file_path: `${cwd}/README.md` }, '# Project\n\nRun it with `npm start`.');
     const summary = `Done. I checked the README for “${prompt.slice(0, 60)}”; nothing else needed changing.`;
-    yield assistant([{ type: 'text', text: summary }]);
+    yield* say(summary);
     return summary;
   }
+
+  // Fast mode as this Mac's account reports it: asked for, but extra usage is off.
+  const fastRequested = Boolean((options.settings as { fastMode?: boolean } | undefined)?.fastMode);
+  const fastMode = { fast_mode_state: 'off', fast_mode_disabled_reason: fastRequested ? 'extra_usage_disabled' : 'sdk_opt_in_required' };
 
   async function* run(): AsyncGenerator<SDKMessage> {
     const started = Date.now();
@@ -118,14 +161,14 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
     let turn = 0;
     while (prompt !== null && !interrupted) {
       turn++;
-      yield msg({ type: 'system', subtype: 'init', session_id: sessionId, model: options.model ?? 'claude-opus-5-5[1m]', cwd, permissionMode: options.permissionMode, tools: ['Read', 'Bash'] });
+      yield msg({ type: 'system', subtype: 'init', session_id: sessionId, model: options.model ?? 'claude-opus-5-5[1m]', cwd, permissionMode: options.permissionMode, tools: ['Read', 'Bash'], ...fastMode });
       if (turn === 1) {
         yield msg({ type: 'rate_limit_event', session_id: sessionId, rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', resetsAt: hours(3), unifiedWindows: { five_hour: { utilization: 0.12, resetsAt: hours(3) }, seven_day: { utilization: 0.18, resetsAt: hours(80) } } } });
       }
       await sleep(300);
       const summary = yield* turn === 1 ? firstTurn(prompt) : laterTurn(prompt);
       if (interrupted) return;
-      yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: summary, total_cost_usd: 0.0412 * turn, duration_ms: Date.now() - started, num_turns: 6 * turn });
+      yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: summary, total_cost_usd: 0.0412 * turn, duration_ms: Date.now() - started, num_turns: 6 * turn, ...fastMode });
       prompt = await nextPrompt();
     }
   }

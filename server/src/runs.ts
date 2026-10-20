@@ -4,6 +4,7 @@ import type { AgentQuery, StartAgent } from './agent.js';
 import { config } from './config.js';
 import { db } from './db.js';
 import { ValidationError, type Profile, type Project } from './projects.js';
+import { supportsAdaptiveThinking } from './models.js';
 import { recordRateLimit } from './usage.js';
 
 export type RunStatus = 'running' | 'waiting' | 'done' | 'error' | 'stopped' | 'interrupted';
@@ -19,6 +20,8 @@ export interface Run {
   model: string | null;
   /** Reasoning effort asked for; null leaves it to the model's default. */
   effort: EffortLevel | null;
+  /** 1 when fast mode was asked for (settings.fastMode); whether it applied is in the init and result events. */
+  fast: number;
   status: RunStatus;
   result: string | null;
   error: string | null;
@@ -63,6 +66,28 @@ export interface MessageOptions {
   profile?: Profile;
   model?: string | null;
   effort?: EffortLevel | null;
+  fast?: boolean;
+}
+
+/**
+ * Live output that isn't stored: deltas of the block the model is writing now. Sent to listeners
+ * with no id, so they never move Last-Event-ID; the complete text arrives as a stored event.
+ */
+export interface TransientEvent {
+  type: 'text_delta' | 'thinking';
+  /** Which block: the message id and block index. */
+  key: string;
+  /** Where `text` starts in the block, so a client can drop what it already has. */
+  offset: number;
+  text: string;
+  runId: string;
+  at: number;
+}
+
+interface Draft {
+  key: string;
+  kind: 'text' | 'thinking';
+  text: string;
 }
 
 /** A message sent while the agent works, held here (so it can still be cancelled) until a turn boundary. */
@@ -118,6 +143,9 @@ interface ActiveRun {
   stopping: boolean;
   listeners: Set<(event: RunEvent) => void>;
   approvals: Map<string, PendingApproval>;
+  /** The message being streamed, and its block in progress. */
+  messageId?: string;
+  draft: Draft | null;
 }
 
 const READ_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'TodoWrite', 'Agent', 'Task'];
@@ -179,6 +207,7 @@ function toolResultText(content: unknown): string {
 export class RunManager {
   private active = new Map<string, ActiveRun>();
   private chatListeners = new Map<string, Set<(event: ChatEvent) => void>>();
+  private transientListeners = new Map<string, Set<(event: TransientEvent) => void>>();
 
   constructor(private startAgent: StartAgent) {}
 
@@ -265,6 +294,38 @@ export class RunManager {
     };
   }
 
+  /** Subscribe to a chat's live output deltas, which aren't stored. */
+  subscribeTransient(chatId: string, listener: (event: TransientEvent) => void): () => void {
+    let listeners = this.transientListeners.get(chatId);
+    if (!listeners) this.transientListeners.set(chatId, (listeners = new Set()));
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0) this.transientListeners.delete(chatId);
+    };
+  }
+
+  /** The block each of a chat's runs is writing now, in full: what a client that just connected has missed. */
+  drafts(chatId: string): TransientEvent[] {
+    return [...this.active.values()]
+      .filter((run) => run.chatId === chatId && run.draft)
+      .map((run) => ({
+        type: run.draft!.kind === 'text' ? 'text_delta' : 'thinking',
+        key: run.draft!.key,
+        offset: 0,
+        text: run.draft!.text,
+        runId: run.id,
+        at: Date.now(),
+      }));
+  }
+
+  private transient(run: ActiveRun, type: TransientEvent['type'], key: string, offset: number, text: string): void {
+    const listeners = this.transientListeners.get(run.chatId);
+    if (!listeners) return;
+    const event: TransientEvent = { type, key, offset, text, runId: run.id, at: Date.now() };
+    for (const listener of listeners) listener(event);
+  }
+
   /** Subscribe to live events. Returns an unsubscribe function, or null if the run has finished. */
   subscribe(runId: string, listener: (event: RunEvent) => void): (() => void) | null {
     const run = this.active.get(runId);
@@ -280,7 +341,7 @@ export class RunManager {
   start(
     project: Project,
     prompt: string,
-    opts: { chatId?: string; profile?: Profile; model?: string | null; effort?: EffortLevel | null } = {},
+    opts: { chatId?: string; profile?: Profile; model?: string | null; effort?: EffortLevel | null; fast?: boolean } = {},
   ): Run {
     if (!prompt.trim()) throw new ValidationError('Prompt is empty');
 
@@ -310,6 +371,7 @@ export class RunManager {
       profile: opts.profile ?? last?.profile ?? project.profile,
       model: opts.model !== undefined ? opts.model || null : last ? last.model : project.model,
       effort: opts.effort !== undefined ? opts.effort || null : (last?.effort ?? null),
+      fast: opts.fast !== undefined ? Number(opts.fast) : (last?.fast ?? 0),
       status: 'running',
       result: null,
       error: null,
@@ -320,9 +382,9 @@ export class RunManager {
       finished_at: null,
     };
     db.prepare(
-      `INSERT INTO runs (id, project_id, chat_id, resumed_from, prompt, profile, model, effort, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(run.id, run.project_id, run.chat_id, run.resumed_from, run.prompt, run.profile, run.model, run.effort, run.status, now);
+      `INSERT INTO runs (id, project_id, chat_id, resumed_from, prompt, profile, model, effort, fast, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(run.id, run.project_id, run.chat_id, run.resumed_from, run.prompt, run.profile, run.model, run.effort, run.fast, run.status, now);
 
     const active: ActiveRun = {
       id: run.id,
@@ -332,6 +394,7 @@ export class RunManager {
       input: new InputStream(),
       queued: [],
       late: [],
+      draft: null,
       abort: new AbortController(),
       stopping: false,
       listeners: new Set(),
@@ -444,6 +507,10 @@ export class RunManager {
     };
     if (run.model) options.model = run.model;
     if (run.effort) options.effort = run.effort;
+    // Stream output as it's written, with a summary of the model's thinking, as Claude Code shows it.
+    options.includePartialMessages = true;
+    if (supportsAdaptiveThinking(run.model)) options.thinking = { type: 'adaptive', display: 'summarized' };
+    if (run.fast) options.settings = { fastMode: true };
     if (run.resumed_from) options.resume = run.resumed_from;
     if (config.maxBudgetUsd !== undefined) options.maxBudgetUsd = config.maxBudgetUsd;
 
@@ -534,12 +601,21 @@ export class RunManager {
             cwd: m.cwd,
             permissionMode: m.permissionMode,
             tools: Array.isArray(m.tools) ? m.tools.length : undefined,
+            fastMode: m.fast_mode_state,
+            fastModeReason: m.fast_mode_disabled_reason,
           });
         }
         break;
 
+      case 'stream_event': {
+        if (m.parent_tool_use_id) break;
+        this.onStreamEvent(active, m.event);
+        break;
+      }
+
       case 'assistant': {
         if (m.parent_tool_use_id) break; // subagent internals — the Agent tool call itself is shown
+        active.draft = null; // the complete block is stored below; the live draft has done its job
         for (const block of m.message?.content ?? []) {
           if (block.type === 'text' && block.text?.trim()) {
             this.emit(active, 'text', { text: block.text });
@@ -588,6 +664,8 @@ export class RunManager {
           costUsd: m.total_cost_usd,
           durationMs: m.duration_ms,
           numTurns: m.num_turns,
+          fastMode: m.fast_mode_state,
+          fastModeReason: m.fast_mode_disabled_reason,
         });
         run.status = isError ? 'error' : 'done';
         // The turn is over. Anything queued starts the next turn of this run; otherwise the input
@@ -600,12 +678,41 @@ export class RunManager {
     }
   }
 
+  /** A streaming event: track the block being written and pass on what it adds. */
+  private onStreamEvent(active: ActiveRun, e: any): void {
+    switch (e?.type) {
+      case 'message_start':
+        active.messageId = e.message?.id ?? randomUUID();
+        active.draft = null;
+        break;
+      case 'content_block_start': {
+        const type = e.content_block?.type;
+        const kind = type === 'text' ? 'text' : type === 'thinking' ? 'thinking' : null;
+        active.draft = kind ? { key: `${active.messageId}:${e.index}`, kind, text: '' } : null;
+        // Thinking may come with no text at all; say it started, so the UI can show it.
+        if (kind === 'thinking') this.transient(active, 'thinking', active.draft!.key, 0, '');
+        break;
+      }
+      case 'content_block_delta': {
+        const draft = active.draft;
+        const delta = e.delta;
+        const text = delta?.type === 'text_delta' ? delta.text : delta?.type === 'thinking_delta' ? delta.thinking : null;
+        if (!draft || typeof text !== 'string' || !text) break;
+        const offset = draft.text.length;
+        draft.text += text;
+        this.transient(active, draft.kind === 'text' ? 'text_delta' : 'thinking', draft.key, offset, text);
+        break;
+      }
+    }
+  }
+
   private async execute(active: ActiveRun, project: Project, run: Run): Promise<void> {
     this.emit(active, 'prompt', {
       prompt: run.prompt,
       profile: run.profile,
       model: run.model,
       effort: run.effort,
+      fast: Boolean(run.fast),
       resumedFrom: run.resumed_from,
     });
     let finalStatus: RunStatus = 'done';

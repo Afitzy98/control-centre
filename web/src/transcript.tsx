@@ -2,7 +2,7 @@ import { Check, ChevronRight, CircleCheck, Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import { api } from './api';
 import { Markdown, Spinner } from './components';
-import { EFFORT_LABEL, modelName, useModels, type Effort } from './models';
+import { EFFORT_LABEL, FAST_REASON, modelName, useModels, type Effort } from './models';
 import type { RunEvent } from './types';
 import { cost, describeTool, duration, shortPath } from './util';
 
@@ -51,15 +51,21 @@ export function buildTranscript(events: RunEvent[]) {
   const messages = new Map<number, UserMessage>();
   let model: string | undefined;
   let effort: string | undefined;
+  let fastAsked = false;
+  let fastState: string | undefined;
+  let fastReason: string | undefined;
 
   for (const e of events) {
     const d = e.data;
     switch (e.type) {
       case 'prompt':
         effort = d.effort ?? undefined;
+        fastAsked = Boolean(d.fast);
         break;
       case 'init':
         model = d.model;
+        fastState = d.fastMode;
+        fastReason = d.fastModeReason;
         blocks.push({ key: `i${e.seq}`, kind: 'init', model: d.model });
         break;
       case 'text':
@@ -111,7 +117,14 @@ export function buildTranscript(events: RunEvent[]) {
       case 'result': {
         const lastText = [...blocks].reverse().find((b) => b.kind === 'text') as { text: string } | undefined;
         const showText = !d.isError && d.result && d.result.trim() !== lastText?.text.trim();
-        blocks.push({ key: `r${e.seq}`, kind: 'result', data: { ...d, showText, model, effort } });
+        blocks.push({ key: `r${e.seq}`, kind: 'result', data: {
+            ...d,
+            showText,
+            model,
+            effort,
+            fast: fastAsked ? { state: d.fastMode ?? fastState, reason: d.fastModeReason ?? fastReason } : null,
+          },
+        });
         break;
       }
       case 'error':
@@ -145,7 +158,15 @@ export function BlockView({ block, base, live = false, chatId }: { block: Block;
     case 'result': {
       const d = block.data;
       const ran = d.model ? `${modelName(d.model, models)}${d.effort ? `, ${(EFFORT_LABEL[d.effort as Effort] ?? d.effort).toLowerCase()} effort` : ''}` : '';
-      const stats = [ran, duration(d.durationMs), cost(d.costUsd), d.numTurns ? `${d.numTurns} turns` : ''].filter(Boolean);
+      // Asked for fast mode: say whether it applied, and why not if it didn't.
+      const fast = d.fast
+        ? d.fast.state === 'on'
+          ? 'Fast'
+          : d.fast.state === 'cooldown'
+            ? 'Fast mode cooling down'
+            : `Fast mode unavailable: ${FAST_REASON[d.fast.reason] ?? 'reason unknown'}`
+        : '';
+      const stats = [ran, fast, duration(d.durationMs), cost(d.costUsd), d.numTurns ? `${d.numTurns} turns` : ''].filter(Boolean);
       if (d.isError) {
         return (
           <div className="callout bad">

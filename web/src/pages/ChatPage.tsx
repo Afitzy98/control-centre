@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, usePolled } from '../api';
-import { Dots, ProjectIcon, SelectPill, Skeleton } from '../components';
+import { ChevronRight } from 'lucide-react';
+import { Dots, Markdown, ProjectIcon, SelectPill, Skeleton } from '../components';
 import { Composer } from '../Composer';
 import { modelName, useModels } from '../models';
 import { Crumb, TopBar, useShell } from '../shell';
@@ -8,22 +9,88 @@ import { ApprovalSheet, BlockView, buildTranscript } from '../transcript';
 import type { Chat, ChatEvent, Project, Run, RunStatus } from '../types';
 import { isLive, PROFILE_LABEL, STATUS_LABEL, timeAgo } from '../util';
 
-/** Every event in the chat, live. The stream stays open because follow-ups join it. */
+/** What the model is writing now, before it's stored: a summary of its thinking, or the text itself. */
+export interface Draft {
+  key: string;
+  kind: 'thinking' | 'text';
+  text: string;
+  at: number;
+}
+
+interface TransientEvent {
+  transient: true;
+  type: 'text_delta' | 'thinking';
+  key: string;
+  offset: number;
+  text: string;
+  runId: string;
+  at: number;
+}
+
+// A stored event that completes or ends what was being streamed.
+const SETTLES = new Set(['text', 'tool_use', 'result', 'error', 'end']);
+
+/**
+ * Every event in the chat, live, plus each run's draft. Stored events come with ids, and
+ * EventSource sends Last-Event-ID when it reconnects, so none is missed or repeated. Drafts are
+ * built from unstored deltas: each says where its text starts, so after a reconnect the server's
+ * snapshot of the block and any repeated delta merge without doubling text.
+ */
 function useChatEvents(id: string) {
   const [events, setEvents] = useState<ChatEvent[]>([]);
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, Draft>>(new Map());
 
   useEffect(() => {
     setEvents([]);
-    // EventSource reconnects by itself and sends Last-Event-ID, so nothing is missed or repeated.
+    setDrafts(new Map());
+    const working = new Map<string, Draft>();
+    let frame = 0;
+    // Deltas arrive many times a second: show them once per frame.
+    const flush = () => {
+      frame = 0;
+      setDrafts(new Map(working));
+    };
+    const schedule = () => (frame ||= requestAnimationFrame(flush));
+
     const source = new EventSource(`/api/chats/${id}/events`);
     source.onmessage = (msg) => {
-      const event = JSON.parse(msg.data) as ChatEvent;
+      const data = JSON.parse(msg.data) as ChatEvent | TransientEvent;
+      if ('transient' in data) {
+        let draft = working.get(data.runId);
+        if (!draft || draft.key !== data.key) {
+          draft = { key: data.key, kind: data.type === 'text_delta' ? 'text' : 'thinking', text: '', at: data.at };
+          working.set(data.runId, draft);
+        }
+        const end = data.offset + data.text.length;
+        if (data.offset <= draft.text.length && end > draft.text.length) {
+          draft.text += data.text.slice(draft.text.length - data.offset);
+        }
+        schedule();
+        return;
+      }
+      const event = data;
+      if (SETTLES.has(event.type) && working.delete(event.runId)) schedule();
       setEvents((prev) => (prev.length && prev[prev.length - 1].id >= event.id ? prev : [...prev, event]));
     };
-    return () => source.close();
+    return () => {
+      source.close();
+      cancelAnimationFrame(frame);
+    };
   }, [id]);
 
-  return events;
+  return { events, drafts };
+}
+
+/** The current time, ticking every second while `on`. */
+function useNow(on: boolean): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!on) return;
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [on]);
+  return now;
 }
 
 /**
@@ -63,7 +130,7 @@ function useStickToBottom(deps: unknown[]) {
 export function ChatPage({ id }: { id: string }) {
   const [chat, setChat] = useState<Chat | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const events = useChatEvents(id);
+  const { events, drafts } = useChatEvents(id);
 
   const turns = useMemo(() => {
     const byRun = new Map<string, ChatEvent[]>();
@@ -92,6 +159,12 @@ export function ChatPage({ id }: { id: string }) {
   const lastRun = chat?.runs[chat.runs.length - 1];
 
   const follow = useStickToBottom([events.length, pending?.approvalId, active]);
+
+  // What the model is doing between stored events: writing (the draft), thinking, or running a tool.
+  const draft = active ? drafts.get(last.runId) : undefined;
+  const toolRunning = !!last && last.blocks.some((b) => b.kind === 'tools' && b.tools.some((t) => t.output === undefined));
+  const since = last?.events[last.events.length - 1]?.at;
+  const now = useNow(active && !pending);
 
   const { noteChat } = useShell();
   const models = useModels();
@@ -150,18 +223,14 @@ export function ChatPage({ id }: { id: string }) {
             </section>
           );
         })}
-        {active && (
-          <p className={`working ${pending ? 'waiting' : ''}`} aria-live="polite">
-            {pending ? (
-              'Waiting for you'
-            ) : (
-              <>
-                <Dots />
-                Working…
-              </>
-            )}
-          </p>
-        )}
+        {active &&
+          (pending ? (
+            <p className="working waiting" aria-live="polite">
+              Waiting for you
+            </p>
+          ) : (
+            <LiveOutput draft={draft} since={since} now={now} toolRunning={toolRunning} />
+          ))}
       </div>
 
       <div className={`dock ${pending ? 'with-approval' : ''}`}>
@@ -171,18 +240,57 @@ export function ChatPage({ id }: { id: string }) {
             profile={lastRun.profile}
             model={lastRun.model}
             effort={lastRun.effort}
+            fast={Boolean(lastRun.fast)}
             placeholder={pending ? 'Add a message, then allow or deny' : active ? 'Message the agent' : 'Reply, or ask for something else'}
             working={active}
             onStop={() => api(`/runs/${last.runId}/stop`, { method: 'POST' })}
-            onSend={async ({ prompt, profile, model, effort }) => {
+            onSend={async ({ prompt, profile, model, effort, fast }) => {
               // Joins the running agent at its next step, or starts the chat's next run.
-              await api(`/chats/${id}/messages`, { body: { text: prompt, profile, model, effort } });
+              await api(`/chats/${id}/messages`, { body: { text: prompt, profile, model, effort, fast } });
               follow();
             }}
           />
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * The model at work, live: its text as it's written, or a quiet line while it thinks (with the
+ * summary of its thinking, collapsed) or runs a tool, counting the seconds since its last step.
+ */
+function LiveOutput({ draft, since, now, toolRunning }: { draft?: Draft; since?: number; now: number; toolRunning: boolean }) {
+  if (draft?.kind === 'text' && draft.text) {
+    return (
+      <div className="live-text" aria-live="off">
+        <Markdown text={draft.text} />
+      </div>
+    );
+  }
+  const seconds = since ? Math.max(0, Math.round((now - since) / 1000)) : 0;
+  const line = (
+    <>
+      <Dots />
+      {draft || !toolRunning ? 'Thinking…' : 'Working…'}
+      <span className="working-time">{seconds}s</span>
+    </>
+  );
+  if (draft?.kind === 'thinking' && draft.text) {
+    return (
+      <details className="working thinking">
+        <summary>
+          {line}
+          <ChevronRight size={14} className="thinking-chev" aria-hidden />
+        </summary>
+        <p className="thinking-text">{draft.text}</p>
+      </details>
+    );
+  }
+  return (
+    <p className="working" aria-live="polite">
+      {line}
+    </p>
   );
 }
 
@@ -241,8 +349,8 @@ export function NewChatPage({ projectId }: { projectId: string }) {
             placeholder={project.general ? 'Ask anything' : 'Describe the task'}
             autoFocus
             suggestions={project.general ? SUGGESTIONS.general : SUGGESTIONS.project}
-            onSend={async ({ prompt, profile, model, effort }) => {
-              const run = await api<Run>('/runs', { body: { projectId, prompt, profile, model, effort } });
+            onSend={async ({ prompt, profile, model, effort, fast }) => {
+              const run = await api<Run>('/runs', { body: { projectId, prompt, profile, model, effort, fast } });
               // Replace, so Back from the chat returns to the project rather than this empty screen.
               window.location.replace(`#/c/${run.chat_id}`);
             }}

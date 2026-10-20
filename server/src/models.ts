@@ -94,6 +94,14 @@ export function refreshModels(force = false): Promise<void> {
   return refreshing;
 }
 
+/** Whether a model can show summarised adaptive thinking. Unknown models are assumed to. */
+export function supportsAdaptiveThinking(model: string | null): boolean {
+  if (!model) return true;
+  const base = model.replace(/\[1m\]$/, '');
+  const info = load()?.models.find((m) => m.value === model || m.value === base || m.resolvedModel === base);
+  return info?.supportsAdaptiveThinking !== false;
+}
+
 export function modelOptions(): ModelOption[] {
   const cached = load();
   return cached ? toOptions(cached.models) : FALLBACK;
