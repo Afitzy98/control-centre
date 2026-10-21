@@ -18,6 +18,7 @@ import {
 } from './speech';
 import type { Approval } from './transcript';
 import type { ChatEvent } from './types';
+import { UsagePills } from './Usage';
 import { describeTool, shortPath } from './util';
 
 /** How long a pause ends what you're saying and sends it. */
@@ -636,6 +637,8 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
             onChange={chooseVoice}
           />
         )}
+        {/* How much of the subscription is left: refreshed as each of the agent's turns ends. */}
+        <UsagePills refreshKey={active} />
       </header>
 
       <div className="call-center">

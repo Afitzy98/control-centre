@@ -3127,6 +3127,20 @@ button.fast-toggle {
   max-width: 100%;
 }
 
+/* The usage meters, small, under the voice: their details open downwards here. */
+.call-top .usage {
+  margin-left: 0;
+}
+
+.call-top .usage-pop {
+  top: calc(100% + 8px);
+  bottom: auto;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  text-align: left;
+}
+
 .call-center {
   flex: 1;
   display: flex;
