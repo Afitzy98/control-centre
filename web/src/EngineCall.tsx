@@ -8,11 +8,6 @@ import { savedVoice, saveVoice, speakableEnd, toSpeech } from './speech';
 import type { Approval } from './transcript';
 import { UsagePills } from './Usage';
 
-/** How long after your turn the agent can be silent before a short "okay" fills the gap. */
-const FILLER_MS = 900;
-/** What fills it: short, and never the same twice running. */
-const FILLERS = ['Okay.', 'Right.', 'Got it.', 'Mm, okay.', 'Okay, one sec.', 'Right, okay.'];
-
 /**
  * A call through the call engine on the Mac: your voice and the agent's travel over WebRTC, like
  * a real call. The Mac hears you, judges when you've finished (Smart Turn, not a fixed pause),
@@ -64,12 +59,6 @@ export function EngineCallScreen({
   const settled = useRef(new Set<string>());
   // Lines the agent wrote while you were talking: said once you've finished.
   const held = useRef<string[]>([]);
-  // When the agent's voice was last given something to say, and the filler said last.
-  const lastSay = useRef(0);
-  const lastFiller = useRef('');
-  // One "okay" per wait: none again until the agent has said something.
-  const fillerTimer = useRef(0);
-  const filled = useRef(false);
   // The sentence the agent's voice is on, and the one it was on when you last cut it off (the
   // agent is told, so it knows what you didn't hear).
   // (Each sentence's "saying" comes just before the last one's bot-stopped, so the sentence is kept
@@ -197,8 +186,6 @@ export function EngineCallScreen({
 
   function say(markdown: string) {
     for (const line of toSpeech(markdown)) {
-      lastSay.current = Date.now();
-      filled.current = false;
       // Wait while you're talking: the agent doesn't talk over you.
       if (latest.current.talking) held.current.push(line);
       else call.current?.say(line);
@@ -298,16 +285,6 @@ export function EngineCallScreen({
       return;
     }
     setResponding(true);
-    // The agent takes a moment to start: rather than dead air, a short "okay", as a person would.
-    const sentAt = Date.now();
-    clearTimeout(fillerTimer.current);
-    fillerTimer.current = window.setTimeout(() => {
-      if (ended.current || filled.current || latest.current.talking || lastSay.current >= sentAt) return;
-      const options = FILLERS.filter((f) => f !== lastFiller.current);
-      lastFiller.current = options[Math.floor(Math.random() * options.length)];
-      filled.current = true;
-      call.current?.say(lastFiller.current);
-    }, FILLER_MS);
     const cut = cutOff.current || undefined;
     cutOff.current = '';
     try {
