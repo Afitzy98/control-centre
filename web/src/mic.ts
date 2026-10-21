@@ -1,6 +1,9 @@
 // The microphone on a call, when the Mac can transcribe (Whisper): the phone records, notices
 // when you start and stop talking, and sends each turn as a 16 kHz WAV. It also measures how loud
-// you are, for the call's circle. Without Whisper, calls use the browser's recognizer instead.
+// you are, for the call's circle. It stays open while the agent talks, so you can interrupt.
+// Without Whisper, calls use the browser's recognizer instead.
+
+import { setMicOpen } from './speech';
 
 const RATE = 16000;
 /** A pause this long after speech ends your turn. */
@@ -43,12 +46,22 @@ export interface Listening {
  * begins and `onTurn` with the recording when you pause. The mic is released when it stops, so
  * the agent's voice plays from the loudspeaker rather than the earpiece.
  */
-export async function listen({ onStart, onTurn }: { onStart?: () => void; onTurn: (turn: Turn) => void }): Promise<Listening> {
+export async function listen({
+  onStart,
+  onTurn,
+  strict,
+}: {
+  onStart?: () => void;
+  onTurn: (turn: Turn) => void;
+  /** The agent is talking: only clear, sustained speech counts, not its own voice leaking back in. */
+  strict?: () => boolean;
+}): Promise<Listening> {
   unlockMic();
   const ctx = context!;
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
   });
+  setMicOpen(true);
   const source = ctx.createMediaStreamSource(stream);
   // ScriptProcessor is old but works everywhere, iOS included, with no extra file to load.
   const node = ctx.createScriptProcessor(2048, 1, 1);
@@ -76,6 +89,7 @@ export async function listen({ onStart, onTurn }: { onStart?: () => void; onTurn
   function stop() {
     if (stopped) return;
     stopped = true;
+    setMicOpen(false);
     node.onaudioprocess = null;
     try {
       source.disconnect();
@@ -94,7 +108,7 @@ export async function listen({ onStart, onTurn }: { onStart?: () => void; onTurn
     const rms = Math.sqrt(sum / input.length);
     level = Math.min(1, rms / 0.08);
     if (!started) floor = floor * 0.95 + Math.min(rms, 0.05) * 0.05;
-    const loud = rms > Math.max(0.012, floor * 3);
+    const loud = rms > Math.max(strict?.() && !started ? 0.03 : 0.012, floor * 3);
 
     // Down to 16 kHz by averaging: plenty for speech, and a third of the upload.
     const out = new Float32Array(Math.floor(input.length / step));
@@ -110,7 +124,7 @@ export async function listen({ onStart, onTurn }: { onStart?: () => void; onTurn
       preroll.push(out);
       while (preroll.length * frameMs > PREROLL_MS) preroll.shift();
       loudMs = loud ? loudMs + frameMs : 0;
-      if (loudMs >= START_MS) {
+      if (loudMs >= (strict?.() ? START_MS * 3 : START_MS)) {
         started = true;
         chunks.push(...preroll);
         preroll = [];

@@ -156,6 +156,10 @@ function envelope(wav: ArrayBuffer): Float32Array {
  * On an iPhone, once the mic has been used the page's audio goes to the earpiece, quietly, as on a
  * phone call. Say what's happening, so a reply plays from the loudspeaker and listening still works.
  */
+/** The call's mic is recording (mic.ts says so). */
+let micOpen = false;
+export const setMicOpen = (open: boolean) => void (micOpen = open);
+
 export function setAudioSession(type: 'playback' | 'play-and-record' | 'auto'): void {
   try {
     const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
@@ -325,7 +329,9 @@ export class Speaker {
       audio.onended = done;
       audio.onerror = () => giveUp('The phone couldn’t play the voice');
       audio.src = url;
-      setAudioSession('playback');
+      // With the mic open (Whisper calls keep it open so you can talk over the agent) the session
+      // has to stay play-and-record; otherwise playback, so the voice uses the loudspeaker.
+      if (!micOpen) setAudioSession('playback');
       audio.play().then(
         () => {
           if (this.current !== line) return;

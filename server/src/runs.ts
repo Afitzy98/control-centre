@@ -118,6 +118,8 @@ const VOICE_NOTE = [
   'time and wait for the answer. Before a long piece of work, say in a sentence what you are about to do.',
   'Sound like a person: warm and relaxed, everyday words and contractions, mostly one to three short sentences.',
   'Start with the answer, not a preamble.',
+  'Before you use any tool, first say a few words out loud, like "Sure, let me check.", so there is no silence while you work.',
+  'Small talk needs no deep thinking: answer at once. Think properly when there is real work.',
   '</voice-call>',
 ].join(' ');
 
@@ -649,8 +651,8 @@ export class RunManager {
     };
     if (run.model) options.model = run.model;
     if (run.effort) options.effort = run.effort;
-    // On a call a quick answer matters more than a deep one: the agent can still dig in when asked.
-    if (active.voice) options.effort = 'low';
+    // On a call: medium, so chat gets quick answers and adaptive thinking still kicks in for real work.
+    if (active.voice && !run.effort) options.effort = 'medium';
     // Stream output as it's written, with a summary of the model's thinking, as Claude Code shows it.
     options.includePartialMessages = true;
     if (supportsAdaptiveThinking(run.model)) options.thinking = { type: 'adaptive', display: 'summarized' };

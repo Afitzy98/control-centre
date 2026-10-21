@@ -334,7 +334,11 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
   function reconcile(delay = LISTEN_DELAY_MS) {
     if (ended.current || !stt.current) return;
     const s = latest.current;
-    const want = !s.muted && !speaker.current.busy && !s.sending && (!s.active || !!s.pending || talkNow.current);
+    // With Whisper the mic stays open through the agent's turn too, so you can talk over it.
+    const want =
+      stt.current === 'whisper'
+        ? !s.muted && !s.sending
+        : !s.muted && !speaker.current.busy && !s.sending && (!s.active || !!s.pending || talkNow.current);
     if (want && !rec.current) startListening(delay);
     else if (!want && rec.current) stopListening();
   }
@@ -370,8 +374,14 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
       setAudioSession('play-and-record');
       listen({
         // Anything the agent says while you're talking waits until you've finished.
+        strict: () => speaker.current.busy,
         onStart: () => {
           if (rec.current !== turn) return;
+          // You've started talking over the agent: it stops, as on a phone call.
+          if (speaker.current.busy) {
+            speaker.current.cancel();
+            block.current.skip = true;
+          }
           speaker.current.hold(true);
           setTalking(true);
         },
