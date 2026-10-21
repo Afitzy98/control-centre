@@ -1625,6 +1625,201 @@ textarea {
   }
 }
 
+/* This Mac: CPU, GPU, memory and disk meters with a line of sensors, in the sidebar's footer
+   (folds to one line) and as a card at the foot of the phone's overview. */
+.mac-meters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 14px;
+}
+
+.mac-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  font: 500 11px/1.4 var(--mono);
+  letter-spacing: 0.05em;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.mac-label {
+  flex: none;
+}
+
+.mac-up,
+.mac-brief {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.mac-brief {
+  text-align: left;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.mac-sensors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 10px;
+  font: 11px/1.4 var(--mono);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.mac-sensors span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.mac-sensors svg {
+  color: var(--text-3);
+}
+
+.mac-sensors .bad,
+.mac-sensors .bad svg,
+.mac-facts .bad dd {
+  color: var(--red);
+}
+
+.mac-side {
+  margin: 0 -2px;
+  padding: 10px 8px 2px;
+  border-top: 1px solid var(--line);
+}
+
+.mac-side .mac-head {
+  min-height: 24px;
+  cursor: pointer;
+}
+
+.mac-side.folded .mac-head {
+  margin-bottom: 0;
+}
+
+@media (pointer: coarse) {
+  .mac-side .mac-head {
+    min-height: 44px;
+    margin: -10px 0 0;
+  }
+}
+
+.mac-chev {
+  flex: none;
+  color: var(--text-3);
+  transition: transform 0.15s ease;
+}
+
+.mac-side.folded .mac-chev {
+  transform: rotate(-90deg);
+}
+
+.mac-side .mac-head:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.mac-card {
+  margin-top: 28px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+}
+
+.mac-card .mac-head {
+  margin-bottom: 12px;
+}
+
+.mac-card .meter-row {
+  font-size: 13px;
+}
+
+.mac-card .meter-when {
+  font-size: 12px;
+}
+
+.mac-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 14px;
+  margin: 14px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.mac-facts div {
+  min-width: 0;
+}
+
+.mac-facts dt {
+  font: 11px/1.4 var(--mono);
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mac-facts dd {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 0 0;
+  font: 600 14px/1.3 var(--mono);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mac-facts dd svg {
+  color: var(--accent);
+}
+
+/* Collapsed sidebar: four slim bars, the numbers in the tooltip. */
+@media (min-width: 900px) {
+  :root.side-collapsed .mac-side {
+    padding: 10px 6px 4px;
+  }
+
+  :root.side-collapsed .mac-side.folded {
+    display: none;
+  }
+
+  :root.side-collapsed .mac-side .mac-head,
+  :root.side-collapsed .mac-side .meter-row,
+  :root.side-collapsed .mac-side .meter-when,
+  :root.side-collapsed .mac-sensors {
+    display: none;
+  }
+
+  :root.side-collapsed .mac-side .mac-meters {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  :root.side-collapsed .mac-side .meter-bar {
+    margin: 0;
+  }
+}
+
 /* The model picker: a popover above its pill on a desk, a sheet from the bottom on a phone. */
 .picker-wrap {
   position: relative;

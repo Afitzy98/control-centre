@@ -26,6 +26,7 @@ import { engineAvailable, engineVoices, offerCall, touchEngine, warmEngine } fro
 import { sttAvailable, transcribe, warmStt } from './stt.js';
 import { synthesize, voiceEngine, voiceReady, VOICES, warm } from './tts.js';
 import { checkImages, IMAGE_TYPES, localImage, saveUpload, uploadFile } from './uploads.js';
+import { readStats } from './stats.js';
 import { readUsage } from './usage.js';
 
 ensureGeneralProject();
@@ -74,6 +75,11 @@ app.post('/api/restart', (_req, res) => {
 // The Claude subscription's session and weekly use, as the latest run reported it.
 app.get('/api/usage', (_req, res) => {
   res.json({ windows: readUsage(), now: Date.now() });
+});
+
+// This Mac: CPU, memory, disk, temperatures, fans and power, read when asked.
+app.get('/api/stats', async (_req, res) => {
+  res.json(await readStats());
 });
 
 app.get('/api/projects', async (_req, res) => {

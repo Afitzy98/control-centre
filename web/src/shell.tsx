@@ -4,6 +4,7 @@ import { usePolled } from './api';
 import { ProjectIcon, Spinner, Unread } from './components';
 import { Brand, Logo } from './Logo';
 import type { Project, Run } from './types';
+import { MacStatsSide } from './MacStats';
 import { UsageMeters } from './Usage';
 
 // The app around every screen: the sidebar (a drawer on a phone), and the data it shares
@@ -161,6 +162,7 @@ function Sidebar({ onClose }: { onClose: () => void }) {
         </div>
       </nav>
 
+      <MacStatsSide />
       <UsageMeters className="side-usage" />
 
       <button type="button" className="side-row side-collapse" onClick={toggle} aria-pressed={collapsed} title={collapsed ? 'Expand the sidebar' : 'Collapse the sidebar'}>

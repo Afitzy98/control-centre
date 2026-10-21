@@ -2,6 +2,7 @@ import { FolderPlus, FolderOpen, Plus, SquarePen } from 'lucide-react';
 import { Chevron, syncAnimations, Empty, Group, PageTitle, ProjectIcon, Skeleton, StatusIcon, Unread } from '../components';
 import { TopBar, useShell } from '../shell';
 import type { Project } from '../types';
+import { MacStatsCard } from '../MacStats';
 import { UsageMeters } from '../Usage';
 import { shortPath, timeAgo } from '../util';
 
@@ -111,6 +112,8 @@ export function Home() {
           )}
         </Group>
       )}
+
+      <MacStatsCard className="phone-only" />
     </div>
   );
 }
