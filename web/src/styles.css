@@ -2888,6 +2888,18 @@ pre.out.failed {
   font-variant-numeric: tabular-nums;
 }
 
+/* A longer line: what's running in the background wraps, with the dots and the time kept to the top. */
+.working.background {
+  align-items: flex-start;
+  line-height: 1.45;
+}
+
+.working.background .dots,
+.working.background .working-time {
+  flex: none;
+  margin-top: 4px;
+}
+
 details.thinking summary {
   display: flex;
   align-items: center;

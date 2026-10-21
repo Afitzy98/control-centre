@@ -199,6 +199,10 @@ interface ActiveRun {
   finished?: boolean;
   /** Its turn is over but a call is on in its chat: kept open, so the next thing you say starts at once. */
   heldForCall?: boolean;
+  /** Background work Claude Code is running for it (shells, subagents), as it last listed it. */
+  background: { id: string; description: string; type: string }[];
+  /** Its turn is over but that work is still going: kept open, so you can keep talking to it meanwhile. */
+  heldForBackground?: boolean;
   /** A run started only to compact the chat: its prompt is /compact, and there's no reply to show. */
   compactRun: boolean;
   /** The turn going now is a /compact this run sent, not work: its result isn't the run's reply. */
@@ -268,6 +272,10 @@ function firstLine(text: string | null): string | null {
 
 const SYSTEM_APPEND = [
   'You are being driven from a personal control centre web app, often read on a phone.',
+  'For a command that takes more than a minute or two (a build, a download, a long test run), start it in the background',
+  '(run_in_background) and end your turn, saying what is running, rather than waiting on it or polling it with sleep loops:',
+  'you are woken when it finishes, and the user can keep talking to you meanwhile.',
+  'Use subagents (the Agent tool) for independent pieces of work that can run in parallel, or to search widely without filling your context.',
   'Finish every task with a short plain summary: what you did, which files changed, and anything left for the user to decide.',
 ].join(' ');
 
@@ -580,6 +588,7 @@ export class RunManager {
       voice: Boolean(opts.voice),
       images: opts.images,
       compactRun: Boolean(opts.compact),
+      background: [],
       draft: null,
       abort: new AbortController(),
       stopping: false,
@@ -607,9 +616,9 @@ export class RunManager {
     const message: QueuedMessage = { eventId, uuid, text: trimmed, opts };
     if (active.input.closed) active.late.push(message);
     else active.queued.push(message);
-    // Between turns, kept open for a call: it goes straight in.
-    if (active.heldForCall) {
-      active.heldForCall = false;
+    // Between turns, kept open for a call or for background work: it goes straight in.
+    if (active.heldForCall || active.heldForBackground) {
+      active.heldForCall = active.heldForBackground = false;
       this.deliver(active);
     }
     return { eventId };
@@ -640,8 +649,8 @@ export class RunManager {
     if (!active) return { run: this.start(project, '/compact', { chatId, compact: true }), when: 'now' };
     if (active.compacting || active.compactTurn) return { when: 'now' };
     if (active.input.closed || active.stopping) throw new ValidationError('The agent is finishing up. Try again in a moment.');
-    if (active.heldForCall) {
-      active.heldForCall = false;
+    if (active.heldForCall || active.heldForBackground) {
+      active.heldForCall = active.heldForBackground = false;
       this.sendCompact(active, 'manual');
       return { when: 'now' };
     }
@@ -656,6 +665,28 @@ export class RunManager {
     run.compacting = trigger;
     this.emit(run, 'compacting', { trigger, percent: run.context?.percent });
     run.input.push(randomUUID(), '/compact');
+  }
+
+  /**
+   * Nothing is queued after a turn. A call keeps the run open, so the next thing said starts at
+   * once; so does background work, so you can talk to the agent while it runs (Claude Code wakes
+   * the agent itself when the work finishes). Otherwise the run wraps up.
+   */
+  private rest(run: ActiveRun, compacted: boolean): void {
+    if (this.callOn(run.chatId)) run.heldForCall = true;
+    else if (run.background.length) {
+      run.heldForBackground = true;
+      run.idleSince = Date.now();
+    } else this.wrapUp(run, compacted);
+  }
+
+  /** Background work went quiet while the run was held for it: normally the agent wakes; if not, wrap up. */
+  private backgroundDone(run: ActiveRun): void {
+    setTimeout(() => {
+      if (run.finished || !run.heldForBackground || run.background.length || run.input.closed) return;
+      run.heldForBackground = false;
+      this.rest(run, false);
+    }, 30_000).unref();
   }
 
   /**
@@ -697,7 +728,7 @@ export class RunManager {
     for (const run of this.active.values()) {
       if (run.chatId !== chatId || !run.heldForCall) continue;
       run.heldForCall = false;
-      this.wrapUp(run, false);
+      this.rest(run, false);
     }
   }
 
@@ -872,7 +903,11 @@ export class RunManager {
   private handleMessage(active: ActiveRun, run: Run, message: SDKMessage): void {
     // Loose access on purpose: the SDK's message union is large and grows between versions.
     const m = message as any;
-    if (m.type === 'assistant' || m.type === 'stream_event') active.idleSince = undefined;
+    // The agent is at work again: woken by finished background work, or by a message.
+    if (m.type === 'assistant' || m.type === 'stream_event') {
+      active.idleSince = undefined;
+      active.heldForBackground = false;
+    }
     switch (m.type) {
       case 'system':
         if (m.subtype === 'init') {
@@ -898,6 +933,15 @@ export class RunManager {
             this.emit(active, 'compacted', { trigger: active.compacting, error: m.compact_error || 'Compacting failed' });
             active.compacting = undefined;
           }
+        } else if (m.subtype === 'background_tasks_changed') {
+          // The whole set each time. Watchers and the like aren't work anyone is waiting on.
+          const tasks = (Array.isArray(m.tasks) ? m.tasks : [])
+            .filter((t: any) => !t.ambient)
+            .map((t: any) => ({ id: String(t.task_id), description: String(t.description ?? ''), type: String(t.task_type ?? '') }));
+          const same = tasks.length === active.background.length && tasks.every((t: { id: string }, i: number) => t.id === active.background[i].id);
+          active.background = tasks;
+          if (!same) this.emit(active, 'background', { tasks: tasks.map(({ description, type }: { description: string; type: string }) => ({ description, type })) });
+          if (!tasks.length && active.heldForBackground) this.backgroundDone(active);
         } else if (m.subtype === 'compact_boundary') {
           const meta = m.compact_metadata ?? {};
           this.emit(active, 'compacted', {
@@ -1007,9 +1051,7 @@ export class RunManager {
       return;
     }
     if (active.queued.length) this.deliver(active);
-    // A call is on: keep Claude Code running, so the next thing said doesn't wait for it to start.
-    else if (this.callOn(active.chatId)) active.heldForCall = true;
-    else this.wrapUp(active, compacted);
+    else this.rest(active, compacted);
   }
 
   /** How full the context is now, as Claude Code counts it (or from the last response), stored for the chat. */

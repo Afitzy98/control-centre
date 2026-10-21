@@ -186,6 +186,8 @@ export function ChatPage({ id }: { id: string }) {
   // the background, to be woken when that finishes. Nothing is thinking or spending meanwhile.
   const waiting = phase?.type === 'result' || (phase?.type === 'compacted' && phase.data.trigger !== 'limit');
   const now = useNow(active && !pending);
+  // What Claude Code is running in the background for the agent, as it last said.
+  const background = ((last && [...last.events].reverse().find((e) => e.type === 'background')?.data.tasks) ?? []) as { description: string }[];
 
   // How full the context is: the latest reading in what's loaded, else the chat's last one.
   const context = ([...events].reverse().find((e) => e.type === 'context')?.data as ContextReading | undefined) ?? chat?.context ?? null;
@@ -303,7 +305,7 @@ export function ChatPage({ id }: { id: string }) {
               Waiting for you
             </p>
           ) : (
-            <LiveOutput draft={draft} since={since} now={now} toolRunning={toolRunning} waiting={waiting} compacting={compacting} />
+            <LiveOutput draft={draft} since={since} now={now} toolRunning={toolRunning} waiting={waiting} compacting={compacting} background={background} />
           ))}
       </div>
 
@@ -365,6 +367,7 @@ function LiveOutput({
   toolRunning,
   waiting,
   compacting,
+  background,
 }: {
   draft?: Draft;
   since?: number;
@@ -372,6 +375,7 @@ function LiveOutput({
   toolRunning: boolean;
   waiting: boolean;
   compacting: boolean;
+  background: { description: string }[];
 }) {
   if (draft?.kind === 'text' && draft.text) {
     return (
@@ -392,12 +396,16 @@ function LiveOutput({
     );
   }
   if (!draft && waiting) {
+    const what = background.map((t) => t.description).filter(Boolean);
     return (
-      <p className="working" aria-live="polite">
+      <div className="working background" aria-live="polite">
         <Dots />
-        Waiting on background work. The agent picks up when it finishes
+        <span>
+          {what.length ? `Running in the background: ${what.join(', ')}.` : 'Waiting on background work.'} The agent picks up when it
+          finishes, and you can message it meanwhile
+        </span>
         <span className="working-time">{elapsed}</span>
-      </p>
+      </div>
     );
   }
   const line = (

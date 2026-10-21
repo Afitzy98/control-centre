@@ -199,13 +199,28 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
       if (interrupted) return;
       const step = Number(process.env.FAKE_AGENT_CONTEXT_STEP ?? 0.2) * WINDOW;
       contextUsed.set(sessionId, Math.min(WINDOW, (contextUsed.get(sessionId) ?? 20_000) + step));
+      // A background job is listed as it starts, within the turn, as Claude Code does.
+      const background = /background/i.test(prompt);
+      const task = { task_id: randomUUID().slice(0, 8), task_type: 'local_bash', description: 'Run the nightly import' };
+      if (background) yield msg({ type: 'system', subtype: 'background_tasks_changed', session_id: sessionId, tasks: [task] });
       yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: summary, total_cost_usd: 0.0412 * turn, duration_ms: Date.now() - started, num_turns: 6 * turn, ...fastMode });
-      if (/background/i.test(prompt)) {
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, Number(process.env.FAKE_AGENT_BACKGROUND_MS ?? 600_000));
-          signal.addEventListener('abort', () => (clearTimeout(timer), resolve()), { once: true });
-        });
+      if (background) {
+        // Messages that arrive while it runs are answered; the agent wakes when it finishes.
+        const until = Date.now() + Number(process.env.FAKE_AGENT_BACKGROUND_MS ?? 600_000);
+        while (Date.now() < until && !interrupted && !signal.aborted) {
+          if (!inbox.length) await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, until - Date.now());
+            wake = () => (clearTimeout(timer), resolve());
+            signal.addEventListener('abort', () => (clearTimeout(timer), resolve()), { once: true });
+          });
+          const said = inbox.shift();
+          if (said === undefined || interrupted) continue;
+          const reply = `The import is still running in the background. About “${said.slice(0, 60)}”: noted, I'll fold that in.`;
+          yield* say(reply);
+          yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: reply, total_cost_usd: 0.0412 * turn, duration_ms: Date.now() - started, num_turns: 6 * turn, ...fastMode });
+        }
         if (interrupted || signal.aborted) return;
+        yield msg({ type: 'system', subtype: 'background_tasks_changed', session_id: sessionId, tasks: [] });
         const done = 'The background job finished. Everything passed.';
         yield* say(done);
         yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: done, total_cost_usd: 0.0412 * turn, duration_ms: Date.now() - started, num_turns: 6 * turn, ...fastMode });
