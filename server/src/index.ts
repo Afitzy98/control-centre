@@ -21,7 +21,7 @@ import {
   projectStatus,
   updateProject,
 } from './projects.js';
-import { RunManager, type ApprovalDecision, type ChatEvent, type RunEvent, type TransientEvent } from './runs.js';
+import { CHAT_PAGE_RUNS, RunManager, type ApprovalDecision, type ChatEvent, type RunEvent, type TransientEvent } from './runs.js';
 import { sttAvailable, transcribe, warmStt } from './stt.js';
 import { synthesize, voiceEngine, voiceReady, VOICES, warm } from './tts.js';
 import { checkImages, IMAGE_TYPES, saveUpload, uploadFile } from './uploads.js';
@@ -195,7 +195,28 @@ app.get('/api/chats/:id', (req, res) => {
     project_name: project?.name ?? '?',
     project_path: project?.path,
     runs: chatRuns.map((r) => ({ ...r, active: runs.isActive(r.id) })),
+    // How full the session's context is, as its latest turn left it.
+    context: runs.chatContext(req.params.id),
+    autoCompactPercent: config.autoCompactPercent,
   });
+});
+
+// Earlier runs of a long chat, with all their events: the page before the run given.
+app.get('/api/chats/:id/history', (req, res) => {
+  const chatId = req.params.id;
+  if (!runs.chatRuns(chatId).length) return void res.status(404).json({ error: 'Chat not found' });
+  const before = typeof req.query.before === 'string' ? req.query.before : undefined;
+  const page = runs.chatPage(chatId, CHAT_PAGE_RUNS, before);
+  res.json({ events: runs.chatEvents(chatId, 0, page.runIds), earlier: page.earlier });
+});
+
+// Compacts the chat's conversation now, or once the agent finishes what it's doing.
+app.post('/api/chats/:id/compact', (req, res) => {
+  const chatRuns = runs.chatRuns(req.params.id);
+  if (!chatRuns.length) return void res.status(404).json({ error: 'Chat not found' });
+  const project = getProject(chatRuns[0].project_id);
+  if (!project) throw new ValidationError('Project not found');
+  res.json(runs.compact(project, req.params.id));
 });
 
 // A message for a chat: joins its running agent at the next turn boundary, or starts the next run.
@@ -294,11 +315,13 @@ app.get('/api/runs/:id/events', (req, res) => {
 });
 
 // Every event in a chat, in order, each with its run id. Stays open because follow-ups keep joining.
+// With ?recent=1 a first connection replays only the latest runs; /history has the earlier ones.
 app.get('/api/chats/:id/events', (req, res) => {
   const chatId = req.params.id;
   if (!runs.chatRuns(chatId).length) return void res.status(404).json({ error: 'Chat not found' });
 
   let lastSent = openEventStream(req, res);
+  const recent = !lastSent && req.query.recent === '1' ? runs.chatPage(chatId, CHAT_PAGE_RUNS).runIds : undefined;
   const send = (event: ChatEvent) => {
     if (event.id <= lastSent) return;
     lastSent = event.id;
@@ -313,7 +336,7 @@ app.get('/api/chats/:id/events', (req, res) => {
   let replaying = true;
   const unsubscribe = runs.subscribeChat(chatId, (e) => (replaying ? buffered.push(e) : send(e)));
   const unsubscribeTransient = runs.subscribeTransient(chatId, (e) => (replaying ? buffered.push(e) : sendTransient(e)));
-  for (const event of runs.chatEvents(chatId, lastSent)) send(event);
+  for (const event of runs.chatEvents(chatId, lastSent, recent)) send(event);
   // Then the block being written now, in full: a reconnect picks up mid-sentence.
   for (const draft of runs.drafts(chatId)) sendTransient(draft);
   replaying = false;

@@ -64,12 +64,22 @@ export interface Project {
   chats?: ChatSummary[];
 }
 
+/** How full a chat's context window is, as its latest turn left it. */
+export interface ContextReading {
+  tokens: number;
+  max: number;
+  percent: number;
+}
+
 export interface Chat {
   id: string;
   project_id: string;
   project_name: string;
   project_path?: string;
   runs: (Run & { active: boolean })[];
+  context: ContextReading | null;
+  /** The chat compacts when the agent finishes with its context at least this full; 0 is off. */
+  autoCompactPercent: number;
 }
 
 export interface DiscoveredFolder {

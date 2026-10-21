@@ -1,4 +1,4 @@
-import { Check, ChevronRight, CircleCheck, Plus, X } from 'lucide-react';
+import { Check, ChevronRight, CircleCheck, FoldVertical, Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import { api } from './api';
 import { uploadUrl } from './attachments';
@@ -26,7 +26,17 @@ export type Block =
   | { key: string; kind: 'tools'; tools: ToolItem[] }
   | { key: string; kind: 'result'; data: any }
   | { key: string; kind: 'error'; message: string }
-  | { key: string; kind: 'user'; message: UserMessage };
+  | { key: string; kind: 'user'; message: UserMessage }
+  | { key: string; kind: 'compact'; compact: Compaction };
+
+/** The conversation being summarised to free up context: after a long turn, when you asked, or at Claude Code's limit. */
+export interface Compaction {
+  trigger: 'auto' | 'manual' | 'limit';
+  state: 'running' | 'done' | 'failed';
+  preTokens?: number;
+  postTokens?: number;
+  error?: string;
+}
 
 /** A message sent while the agent worked, as its events tell it. */
 export interface UserMessage {
@@ -133,6 +143,16 @@ export function buildTranscript(events: RunEvent[]) {
       case 'error':
         blocks.push({ key: `e${e.seq}`, kind: 'error', message: d.message });
         break;
+      case 'compacting':
+        blocks.push({ key: `c${e.seq}`, kind: 'compact', compact: { trigger: d.trigger, state: 'running' } });
+        break;
+      case 'compacted': {
+        const open = [...blocks].reverse().find((b) => b.kind === 'compact' && b.compact.state === 'running') as Extract<Block, { kind: 'compact' }> | undefined;
+        const compact: Compaction = { trigger: d.trigger, state: d.error ? 'failed' : 'done', preTokens: d.preTokens, postTokens: d.postTokens, error: d.error };
+        if (open) open.compact = compact;
+        else blocks.push({ key: `c${e.seq}`, kind: 'compact', compact });
+        break;
+      }
     }
   }
 
@@ -198,7 +218,42 @@ export function BlockView({ block, base, live = false, chatId }: { block: Block;
           <p className="prewrap">{block.message}</p>
         </div>
       );
+    case 'compact':
+      return <CompactLine compact={block.compact} live={live} />;
   }
+}
+
+const COMPACT_LABEL = {
+  auto: 'Compacted the conversation, as it was getting long',
+  manual: 'Compacted the conversation',
+  limit: 'Compacted the conversation: the context was full',
+};
+
+/** Thousands of tokens, as Claude Code writes them: 38k, 1.2M. */
+export function tokens(n: number): string {
+  if (n >= 999_500) return `${(n / 1_000_000).toFixed(n >= 9_950_000 ? 0 : 1).replace(/\.0$/, '')}M`;
+  return n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
+}
+
+/** A rule across the chat where the conversation was compacted. While it runs, the live line says so instead. */
+function CompactLine({ compact, live }: { compact: Compaction; live: boolean }) {
+  if (compact.state === 'running' && live) return null;
+  if (compact.state === 'failed') {
+    return (
+      <div className="callout bad">
+        <p className="callout-title">Couldn’t compact the conversation</p>
+        <p className="prewrap">{compact.error}</p>
+      </div>
+    );
+  }
+  const saved = compact.preTokens && compact.postTokens ? `${tokens(compact.preTokens)} to ${tokens(compact.postTokens)} tokens` : '';
+  return (
+    <p className={`compact-line ${compact.state === 'running' ? 'cut' : ''}`}>
+      <FoldVertical size={14} aria-hidden />
+      <span>{compact.state === 'running' ? 'Compacting stopped before it finished' : COMPACT_LABEL[compact.trigger] ?? COMPACT_LABEL.manual}</span>
+      {saved && <span className="compact-saved">{saved}</span>}
+    </p>
+  );
 }
 
 /**

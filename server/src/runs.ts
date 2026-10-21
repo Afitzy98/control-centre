@@ -59,6 +59,16 @@ export interface ChatSummary {
 
 export type ApprovalDecision = 'allow' | 'allow_session' | 'deny';
 
+/** How full a session's context window is, measured as a turn ends. */
+export interface ContextReading {
+  tokens: number;
+  max: number;
+  percent: number;
+}
+
+/** Why a chat is being compacted: it was long when the agent finished, you asked, or Claude Code hit its own limit mid-work. */
+type CompactTrigger = 'auto' | 'manual' | 'limit';
+
 interface PendingApproval {
   resolve: (decision: { decision: ApprovalDecision; message?: string }) => void;
 }
@@ -187,6 +197,18 @@ interface ActiveRun {
   finished?: boolean;
   /** Its turn is over but a call is on in its chat: kept open, so the next thing you say starts at once. */
   heldForCall?: boolean;
+  /** A run started only to compact the chat: its prompt is /compact, and there's no reply to show. */
+  compactRun: boolean;
+  /** The turn going now is a /compact this run sent, not work: its result isn't the run's reply. */
+  compactTurn?: boolean;
+  /** A compaction is under way, between its start and its boundary: the one sent, or Claude Code's own. */
+  compacting?: CompactTrigger;
+  /** Compact was asked for while the agent worked: it runs when the work is done. */
+  compactWhenDone?: boolean;
+  /** The model init reported, and the context the latest top-level response used: a fallback measure. */
+  model?: string;
+  contextTokens?: number;
+  context?: ContextReading;
 }
 
 /**
@@ -220,6 +242,9 @@ interface EventRow {
   data: string;
   created_at: number;
 }
+
+/** How many of a chat's runs it opens with, and how many more each "show earlier" brings. */
+export const CHAT_PAGE_RUNS = 10;
 
 const toEvent = (r: EventRow): RunEvent => ({ id: r.id, seq: r.seq, type: r.type, data: JSON.parse(r.data), at: r.created_at });
 
@@ -299,15 +324,39 @@ export class RunManager {
     return db.prepare('SELECT * FROM runs WHERE chat_id = ? ORDER BY created_at').all(chatId) as unknown as Run[];
   }
 
-  /** Every event in a chat after the given event id, in the order they happened. */
-  chatEvents(chatId: string, afterId = 0): ChatEvent[] {
+  /** Every event in a chat after the given event id, in the order they happened; only these runs' if given. */
+  chatEvents(chatId: string, afterId = 0, runIds?: string[]): ChatEvent[] {
+    if (runIds && !runIds.length) return [];
+    const only = runIds ? `AND events.run_id IN (${runIds.map(() => '?').join(', ')})` : '';
     const rows = db
       .prepare(
         `SELECT ${EVENT_COLUMNS} FROM events JOIN runs ON runs.id = events.run_id
-         WHERE runs.chat_id = ? AND events.rowid > ? ORDER BY events.rowid`,
+         WHERE runs.chat_id = ? AND events.rowid > ? ${only} ORDER BY events.rowid`,
       )
-      .all(chatId, afterId) as unknown as EventRow[];
+      .all(chatId, afterId, ...(runIds ?? [])) as unknown as EventRow[];
     return rows.map((r) => ({ ...toEvent(r), runId: r.run_id }));
+  }
+
+  /**
+   * A page of a long chat: the `count` runs before `beforeRunId` (the latest ones without it), with
+   * all their events. A chat opens on its latest runs and loads earlier ones as you ask for them.
+   */
+  chatPage(chatId: string, count: number, beforeRunId?: string): { runIds: string[]; earlier: number } {
+    const all = this.chatRuns(chatId).map((r) => r.id);
+    const end = beforeRunId ? Math.max(0, all.indexOf(beforeRunId)) : all.length;
+    const start = Math.max(0, end - count);
+    return { runIds: all.slice(start, end), earlier: start };
+  }
+
+  /** The latest context reading in a chat, for one whose loaded runs don't include it. */
+  chatContext(chatId: string): ContextReading | null {
+    const row = db
+      .prepare(
+        `SELECT events.data FROM events JOIN runs ON runs.id = events.run_id
+         WHERE runs.chat_id = ? AND events.type = 'context' ORDER BY events.rowid DESC LIMIT 1`,
+      )
+      .get(chatId) as { data: string } | undefined;
+    return row ? (JSON.parse(row.data) as ContextReading) : null;
   }
 
   /** A project's chats, most recently active first. */
@@ -435,7 +484,17 @@ export class RunManager {
   start(
     project: Project,
     prompt: string,
-    opts: { chatId?: string; profile?: Profile; model?: string | null; effort?: EffortLevel | null; fast?: boolean; voice?: boolean; images?: string[] } = {},
+    opts: {
+      chatId?: string;
+      profile?: Profile;
+      model?: string | null;
+      effort?: EffortLevel | null;
+      fast?: boolean;
+      voice?: boolean;
+      images?: string[];
+      /** Only compact the chat: the follow-up's prompt is /compact. */
+      compact?: boolean;
+    } = {},
   ): Run {
     if (!prompt.trim() && !opts.images?.length) throw new ValidationError('Prompt is empty');
     // An image on its own still needs words, for the chat's title and for the agent.
@@ -493,6 +552,7 @@ export class RunManager {
       late: [],
       voice: Boolean(opts.voice),
       images: opts.images,
+      compactRun: Boolean(opts.compact),
       draft: null,
       abort: new AbortController(),
       stopping: false,
@@ -543,6 +603,48 @@ export class RunManager {
     return false;
   }
 
+  /**
+   * Compacts a chat's conversation, as /compact does in Claude Code. With no run going it starts a
+   * follow-up that only compacts; between turns on a call it compacts now; while the agent works it
+   * compacts once the work is done, never in the middle of it.
+   */
+  compact(project: Project, chatId: string): { run?: Run; when: 'now' | 'after' } {
+    const active = [...this.active.values()].find((r) => r.chatId === chatId);
+    if (!active) return { run: this.start(project, '/compact', { chatId, compact: true }), when: 'now' };
+    if (active.compacting || active.compactTurn) return { when: 'now' };
+    if (active.input.closed || active.stopping) throw new ValidationError('The agent is finishing up. Try again in a moment.');
+    if (active.heldForCall) {
+      active.heldForCall = false;
+      this.sendCompact(active, 'manual');
+      return { when: 'now' };
+    }
+    active.compactWhenDone = true;
+    return { when: 'after' };
+  }
+
+  /** Sends /compact into the run as its next turn. */
+  private sendCompact(run: ActiveRun, trigger: CompactTrigger): void {
+    run.compactWhenDone = false;
+    run.compactTurn = true;
+    run.compacting = trigger;
+    this.emit(run, 'compacting', { trigger, percent: run.context?.percent });
+    run.input.push(randomUUID(), '/compact');
+  }
+
+  /**
+   * The run has nothing more to do: compact first if it's long (or you asked), then close its
+   * input so it finishes. `compacted`: the turn that just ended was a compaction, so it's done.
+   */
+  private wrapUp(run: ActiveRun, compacted: boolean): void {
+    const limit = config.autoCompactPercent;
+    const long = limit > 0 && (run.context?.percent ?? 0) >= limit;
+    if (!compacted && !run.stopping && (run.compactWhenDone || long)) {
+      return this.sendCompact(run, run.compactWhenDone ? 'manual' : 'auto');
+    }
+    run.input.close();
+    run.idleSince = Date.now();
+  }
+
   // --- Calls ---------------------------------------------------------------------------
   // While a call is on, its chat's run stays open between turns (heldForCall). The call screen
   // says it's on every 20 seconds; one not heard from for 45 is taken as over.
@@ -568,8 +670,7 @@ export class RunManager {
     for (const run of this.active.values()) {
       if (run.chatId !== chatId || !run.heldForCall) continue;
       run.heldForCall = false;
-      run.input.close();
-      run.idleSince = Date.now();
+      this.wrapUp(run, false);
     }
   }
 
@@ -594,12 +695,20 @@ export class RunManager {
     if (!run) return false;
     run.stopping = true;
     for (const pending of run.approvals.values()) pending.resolve({ decision: 'deny', message: 'Run stopped' });
-    try {
-      await run.query?.interrupt();
-    } catch {
-      // fall through to abort
+    // Its turn is over and its input closed (it's waiting on background work, or finishing): an
+    // interrupt can't reach Claude Code any more, so end it now, along with that work.
+    if (run.input.closed) {
+      run.abort.abort();
+      return true;
     }
+    // Otherwise interrupt the turn, and abort if that doesn't end it soon. The interrupt may never
+    // answer, so the abort is set first.
     setTimeout(() => run.abort.abort(), 3000).unref();
+    try {
+      await Promise.race([run.query?.interrupt(), new Promise((resolve) => setTimeout(() => resolve(undefined), 3000))]);
+    } catch {
+      // the abort follows
+    }
     return true;
   }
 
@@ -751,11 +860,32 @@ export class RunManager {
             fastMode: m.fast_mode_state,
             fastModeReason: m.fast_mode_disabled_reason,
           });
+          active.model = m.model;
+        } else if (m.subtype === 'status') {
+          // Claude Code compacting on its own (its context is nearly full) says so here.
+          if (m.status === 'compacting' && !active.compacting) {
+            active.compacting = 'limit';
+            this.emit(active, 'compacting', { trigger: 'limit', percent: active.context?.percent });
+          }
+          if (m.compact_result === 'failed' && active.compacting) {
+            this.emit(active, 'compacted', { trigger: active.compacting, error: m.compact_error || 'Compacting failed' });
+            active.compacting = undefined;
+          }
+        } else if (m.subtype === 'compact_boundary') {
+          const meta = m.compact_metadata ?? {};
+          this.emit(active, 'compacted', {
+            trigger: active.compacting ?? (meta.trigger === 'manual' ? 'manual' : 'limit'),
+            preTokens: meta.pre_tokens,
+            postTokens: meta.post_tokens,
+          });
+          active.compacting = undefined;
+          active.contextTokens = typeof meta.post_tokens === 'number' ? meta.post_tokens : undefined;
         }
         break;
 
       case 'stream_event': {
-        if (m.parent_tool_use_id) break;
+        // Compacting writes a summary for Claude Code, not a reply.
+        if (m.parent_tool_use_id || active.compactTurn || active.compacting) break;
         this.onStreamEvent(active, m.event);
         break;
       }
@@ -763,6 +893,9 @@ export class RunManager {
       case 'assistant': {
         if (m.parent_tool_use_id) break; // subagent internals — the Agent tool call itself is shown
         active.draft = null; // the complete block is stored below; the live draft has done its job
+        if (active.compactTurn) break; // compacting: nothing in it is a reply
+        const usage = m.message?.usage;
+        if (usage) active.contextTokens = (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.output_tokens ?? 0);
         for (const block of m.message?.content ?? []) {
           if (block.type === 'text' && block.text?.trim()) {
             this.emit(active, 'text', { text: block.text });
@@ -794,6 +927,17 @@ export class RunManager {
         break;
 
       case 'result': {
+        if (active.compactTurn) {
+          // The /compact this run sent has finished. It isn't the run's reply: keep that, add the cost.
+          db.prepare('UPDATE runs SET cost_usd = COALESCE(?, cost_usd) WHERE id = ?').run(m.total_cost_usd ?? null, run.id);
+          const failed = Boolean(m.is_error) || m.subtype !== 'success';
+          if (active.compacting) {
+            this.emit(active, 'compacted', { trigger: active.compacting, error: failed ? m.errors?.join('\n') || 'Compacting failed' : undefined });
+            active.compacting = undefined;
+          }
+          if (active.compactRun) run.status = failed ? 'error' : 'done';
+          break;
+        }
         const isError = Boolean(m.is_error) || m.subtype !== 'success';
         const resultText: string | null = typeof m.result === 'string' ? m.result : null;
         const errorText: string | null = isError
@@ -815,19 +959,55 @@ export class RunManager {
           fastModeReason: m.fast_mode_disabled_reason,
         });
         run.status = isError ? 'error' : 'done';
-        // The turn is over. Anything queued starts the next turn of this run; otherwise the input
-        // closes and the run finishes. A message sent after this point becomes a follow-up run.
-        // While stopping, nothing new goes in: queued messages wait for the next run instead.
-        if (active.queued.length && !active.stopping) this.deliver(active);
-        // A call is on: keep Claude Code running, so the next thing said doesn't wait for it to start.
-        else if (this.callOn(active.chatId) && !active.stopping) active.heldForCall = true;
-        else {
-          active.input.close();
-          active.idleSince = Date.now();
-        }
         break;
       }
     }
+  }
+
+  /**
+   * A turn is over: measure the context, then decide what's next. Anything queued starts the next
+   * turn of this run; a call keeps it open; otherwise it wraps up (compacting first if it's long)
+   * and finishes. A message sent after the input closes becomes a follow-up run. While stopping,
+   * nothing new goes in: queued messages wait for the next run instead.
+   */
+  private async afterTurn(active: ActiveRun, result: any): Promise<void> {
+    const compacted = Boolean(active.compactTurn);
+    active.compactTurn = false;
+    if (!active.stopping && !active.input.closed) await this.measureContext(active, result);
+    if (active.stopping || active.input.closed) {
+      active.input.close();
+      active.idleSince = Date.now();
+      return;
+    }
+    if (active.queued.length) this.deliver(active);
+    // A call is on: keep Claude Code running, so the next thing said doesn't wait for it to start.
+    else if (this.callOn(active.chatId)) active.heldForCall = true;
+    else this.wrapUp(active, compacted);
+  }
+
+  /** How full the context is now, as Claude Code counts it (or from the last response), stored for the chat. */
+  private async measureContext(active: ActiveRun, result: any): Promise<void> {
+    let reading: ContextReading | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const usage = await Promise.race([
+        active.query?.getContextUsage?.({ detail: 'summary' }),
+        new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), 5000))),
+      ]).finally(() => clearTimeout(timer));
+      if (usage && usage.maxTokens > 0) {
+        reading = { tokens: usage.totalTokens, max: usage.maxTokens, percent: Math.round((usage.totalTokens / usage.maxTokens) * 100) };
+      }
+    } catch {
+      // fall back to the last response's usage
+    }
+    if (!reading && active.contextTokens) {
+      const models = Object.entries((result?.modelUsage ?? {}) as Record<string, { contextWindow?: number }>);
+      const max = models.find(([name]) => name === active.model)?.[1].contextWindow ?? Math.max(0, ...models.map(([, u]) => u.contextWindow ?? 0));
+      if (max > 0) reading = { tokens: active.contextTokens, max, percent: Math.round((active.contextTokens / max) * 100) };
+    }
+    if (!reading) return;
+    active.context = reading;
+    this.emit(active, 'context', { ...reading });
   }
 
   /** A streaming event: track the block being written and pass on what it adds. */
@@ -868,13 +1048,16 @@ export class RunManager {
       resumedFrom: run.resumed_from,
       voice: active.voice || undefined,
       images: active.images,
+      compact: active.compactRun || undefined,
     });
     let finalStatus: RunStatus = 'done';
     try {
-      active.input.push(randomUUID(), forAgent(run.prompt, active.voice), active.images);
+      if (active.compactRun) this.sendCompact(active, 'manual');
+      else active.input.push(randomUUID(), forAgent(run.prompt, active.voice), active.images);
       active.query = this.startAgent(active.input, this.buildOptions(active, project, run));
       for await (const message of active.query) {
         this.handleMessage(active, run, message);
+        if (message.type === 'result') await this.afterTurn(active, message);
       }
       finalStatus = active.stopping ? 'stopped' : run.status === 'error' ? 'error' : 'done';
     } catch (err) {

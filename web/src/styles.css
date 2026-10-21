@@ -2193,6 +2193,7 @@ pre.out.failed {
 }
 
 .composer {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -2454,6 +2455,99 @@ pre.out.failed {
   padding-top: 8px;
   border-top: 1px solid var(--line);
   font-size: 12px;
+}
+
+/* Context: how full the chat's context window is, tap to compact it. */
+.context {
+  margin-left: auto;
+}
+
+.context + .usage {
+  margin-left: 6px;
+}
+
+/* The context chip is a ring and a number, and the usage chips drop their bars, so the row stays one line. */
+.composer-options .context + .usage .usage-meter {
+  display: none;
+}
+
+.context-ring {
+  flex: none;
+}
+
+.context-ring-track {
+  stroke: var(--surface-3);
+}
+
+.context-ring-fill {
+  stroke: var(--accent);
+}
+
+.context-chip.warn .context-ring-fill,
+.context-chip.bad .context-ring-fill {
+  stroke: var(--red);
+}
+
+.context-icon {
+  flex: none;
+  color: var(--accent);
+}
+
+/* Anchored to the composer, so it stays on screen wherever the chip sits in the row. */
+.context-pop {
+  right: 0;
+  bottom: calc(100% + 8px);
+}
+
+.context-note {
+  margin-top: 8px;
+  color: var(--text-2);
+}
+
+.context-compact {
+  width: 100%;
+  margin-top: 10px;
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+/* Where the conversation was compacted: a quiet rule across the chat. */
+.compact-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 8px 0;
+  border-top: 1px dashed var(--line-strong);
+  border-bottom: 1px dashed var(--line-strong);
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.compact-line svg {
+  flex: none;
+  color: var(--cyan);
+}
+
+.compact-line span:first-of-type {
+  color: var(--text-2);
+}
+
+.compact-line.cut svg {
+  color: var(--text-3);
+}
+
+.compact-saved::before {
+  content: '·';
+  margin-right: 8px;
+}
+
+/* Long chats open on their latest messages. */
+.earlier {
+  align-self: center;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--text-2);
 }
 
 @media (pointer: coarse) {
@@ -3365,6 +3459,7 @@ button.fast-toggle {
 .meter-when,
 .meters-asof,
 .usage-chip,
+.compact-line,
 .facts-line span,
 .topbar-sub,
 .crumb,

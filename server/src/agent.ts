@@ -3,6 +3,8 @@ import { query, type Options, type SDKMessage, type SDKUserMessage } from '@anth
 /** The subset of the SDK's Query object the run manager relies on. */
 export interface AgentQuery extends AsyncIterable<SDKMessage> {
   interrupt(): Promise<unknown>;
+  /** How full the context window is. 'summary' answers from the last response, with no token-count calls. */
+  getContextUsage?(opts?: { detail?: 'summary' | 'full' }): Promise<{ totalTokens: number; maxTokens: number; percentage: number }>;
 }
 
 /** Runs take their prompt as a stream, so messages sent while the agent works can join the run. */

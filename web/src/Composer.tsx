@@ -1,5 +1,5 @@
 import { ArrowUp, AudioLines, ImagePlus, Mic, ShieldCheck, Square, X, Zap } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useAttachments } from './attachments';
 import { SelectPill, Spinner, syncAnimations } from './components';
 import { FAST_HINT, type Effort } from './models';
@@ -112,6 +112,8 @@ interface Props {
   suggestions?: string[];
   /** Starts a voice call; offered in Send's place while the box is empty. */
   onCall?: () => void;
+  /** Shown beside the usage pills: the chat's context meter. */
+  extra?: ReactNode;
   /** Resolves once the message is accepted; throw to keep the text and show the error. */
   onSend: (message: { prompt: string; images: string[]; profile: Profile; model: string; effort: Effort | ''; fast: boolean }) => Promise<void>;
 }
@@ -129,6 +131,7 @@ export function Composer({
   onStop,
   suggestions,
   onCall,
+  extra,
   onSend,
 }: Props) {
   const [prompt, setPrompt] = useState(() => readDraft(draftKey));
@@ -375,6 +378,7 @@ export function Composer({
           <Zap size={14} aria-hidden />
           Fast
         </button>
+        {extra}
         <UsagePills refreshKey={working} />
       </div>
     </form>

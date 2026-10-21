@@ -8,10 +8,15 @@ import type { AgentQuery, StartAgent } from './agent.js';
 // in the same turn, and ones that arrive after a turn start another. FAKE_AGENT_STEP_MS sets the
 // pace (default 900ms a step). A prompt that mentions "background" leaves work running after its
 // result, as Claude Code does with a background task, and wakes again when it finishes
-// (FAKE_AGENT_BACKGROUND_MS, default 10 minutes).
+// (FAKE_AGENT_BACKGROUND_MS, default 10 minutes). Each turn fills a fifth of a 1M context window
+// (FAKE_AGENT_CONTEXT_STEP), and /compact brings it back down, so compaction can be tried too.
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const msg = (m: Record<string, unknown>) => m as unknown as SDKMessage;
+const WINDOW = 1_000_000;
+/** Context used per session, kept across runs as a resumed session keeps its history. */
+const contextUsed = new Map<string, number>();
+
 const textOf = (m: SDKUserMessage) =>
   typeof m.message.content === 'string'
     ? m.message.content
@@ -177,9 +182,23 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
         yield msg({ type: 'rate_limit_event', session_id: sessionId, rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', resetsAt: hours(3), unifiedWindows: { five_hour: { utilization: 0.12, resetsAt: hours(3) }, seven_day: { utilization: 0.18, resetsAt: hours(80) } } } });
       }
       await sleep(300);
+      if (prompt.trim() === '/compact') {
+        const pre = contextUsed.get(sessionId) ?? 20_000;
+        yield msg({ type: 'system', subtype: 'status', status: 'compacting', session_id: sessionId });
+        await sleep(stepMs * 3);
+        if (interrupted) return;
+        const post = 38_000;
+        contextUsed.set(sessionId, post);
+        yield msg({ type: 'system', subtype: 'compact_boundary', session_id: sessionId, compact_metadata: { trigger: 'manual', pre_tokens: pre, post_tokens: post } });
+        yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: '', total_cost_usd: 0.0412 * turn + 0.01, duration_ms: Date.now() - started, num_turns: 6 * turn, ...fastMode });
+        prompt = await nextPrompt();
+        continue;
+      }
       const voice = /^<voice-call>.*?<\/voice-call>\s*/s.exec(prompt);
       const summary = yield* voice ? voiceTurn(prompt.slice(voice[0].length)) : turn === 1 ? firstTurn(prompt) : laterTurn(prompt);
       if (interrupted) return;
+      const step = Number(process.env.FAKE_AGENT_CONTEXT_STEP ?? 0.2) * WINDOW;
+      contextUsed.set(sessionId, Math.min(WINDOW, (contextUsed.get(sessionId) ?? 20_000) + step));
       yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: summary, total_cost_usd: 0.0412 * turn, duration_ms: Date.now() - started, num_turns: 6 * turn, ...fastMode });
       if (/background/i.test(prompt)) {
         await new Promise<void>((resolve) => {
@@ -202,6 +221,10 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
       interrupted = true;
       wake?.();
       void gen.return(undefined);
+    },
+    async getContextUsage() {
+      const used = contextUsed.get(sessionId) ?? 20_000;
+      return { totalTokens: used, maxTokens: WINDOW, percentage: Math.round((used / WINDOW) * 100) };
     },
   };
 };

@@ -41,6 +41,8 @@ export const config = {
   maxConcurrentRuns: optionalNumber(process.env.MAX_CONCURRENT_RUNS) ?? 3,
   maxBudgetUsd: optionalNumber(process.env.MAX_BUDGET_USD),
   defaultProfile: process.env.DEFAULT_PROFILE?.trim() || 'auto',
+  // Compact a chat once the agent finishes a turn with its context at least this full (percent); 0 turns it off.
+  autoCompactPercent: optionalNumber(process.env.AUTO_COMPACT_PERCENT) ?? 50,
   webDir: path.join(APP_ROOT, 'dist', 'web'),
 };
 

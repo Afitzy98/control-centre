@@ -4,10 +4,11 @@ import { ChevronRight } from 'lucide-react';
 import { Dots, Markdown, ProjectIcon, SelectPill, Skeleton } from '../components';
 import { CallBar, carryCall, takeCall } from '../Call';
 import { Composer } from '../Composer';
+import { ContextPill } from '../Context';
 import { modelName, useModels } from '../models';
 import { Crumb, TopBar, useShell } from '../shell';
 import { ApprovalSheet, BlockView, buildTranscript, SentImages } from '../transcript';
-import type { Chat, ChatEvent, Project, Run, RunStatus } from '../types';
+import type { Chat, ChatEvent, ContextReading, Project, Run, RunStatus } from '../types';
 import { isLive, PROFILE_LABEL, STATUS_LABEL, timeAgo } from '../util';
 
 /** What the model is writing now, before it's stored: a summary of its thinking, or the text itself. */
@@ -29,13 +30,14 @@ interface TransientEvent {
 }
 
 // A stored event that completes or ends what was being streamed.
-const SETTLES = new Set(['text', 'tool_use', 'result', 'error', 'end']);
+const SETTLES = new Set(['text', 'tool_use', 'result', 'error', 'end', 'compacted']);
 
 /**
- * Every event in the chat, live, plus each run's draft. Stored events come with ids, and
- * EventSource sends Last-Event-ID when it reconnects, so none is missed or repeated. Drafts are
- * built from unstored deltas: each says where its text starts, so after a reconnect the server's
- * snapshot of the block and any repeated delta merge without doubling text.
+ * The chat's latest runs' events, live, plus each run's draft; earlier runs load on request.
+ * Stored events come with ids, and EventSource sends Last-Event-ID when it reconnects, so none is
+ * missed or repeated. Drafts are built from unstored deltas: each says where its text starts, so
+ * after a reconnect the server's snapshot of the block and any repeated delta merge without
+ * doubling text.
  */
 function useChatEvents(id: string) {
   const [events, setEvents] = useState<ChatEvent[]>([]);
@@ -53,7 +55,8 @@ function useChatEvents(id: string) {
     };
     const schedule = () => (frame ||= requestAnimationFrame(flush));
 
-    const source = new EventSource(`/api/chats/${id}/events`);
+    // A long chat opens on its latest runs: earlier ones load from /history when asked for.
+    const source = new EventSource(`/api/chats/${id}/events?recent=1`);
     source.onmessage = (msg) => {
       const data = JSON.parse(msg.data) as ChatEvent | TransientEvent;
       if ('transient' in data) {
@@ -79,7 +82,16 @@ function useChatEvents(id: string) {
     };
   }, [id]);
 
-  return { events, drafts };
+  /** Loads the runs before this one, with all their events, in among what's there. */
+  async function loadEarlier(beforeRunId: string) {
+    const { events: older } = await api<{ events: ChatEvent[] }>(`/chats/${id}/history?before=${encodeURIComponent(beforeRunId)}`);
+    setEvents((prev) => {
+      const have = new Set(prev.map((e) => e.id));
+      return [...older.filter((e) => !have.has(e.id)), ...prev].sort((a, b) => a.id - b.id);
+    });
+  }
+
+  return { events, drafts, loadEarlier };
 }
 
 /** The current time, ticking every second while `on`. */
@@ -131,7 +143,7 @@ function useStickToBottom(deps: unknown[]) {
 export function ChatPage({ id }: { id: string }) {
   const [chat, setChat] = useState<Chat | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const { events, drafts } = useChatEvents(id);
+  const { events, drafts, loadEarlier } = useChatEvents(id);
   const [carried] = useState(() => takeCall(id));
   const [calling, setCalling] = useState(carried);
 
@@ -167,10 +179,39 @@ export function ChatPage({ id }: { id: string }) {
   const draft = active ? drafts.get(last.runId) : undefined;
   const toolRunning = !!last && last.blocks.some((b) => b.kind === 'tools' && b.tools.some((t) => t.output === undefined));
   const since = last?.events[last.events.length - 1]?.at;
+  const phase = last && [...last.events].reverse().find((e) => SETTLES.has(e.type) || e.type === 'user_message_delivered' || e.type === 'compacting');
+  // Summarising the conversation to free up context: after a long turn, when asked, or at the limit.
+  const compacting = active && phase?.type === 'compacting';
   // Still open after its result: the agent finished its turn and is waiting on work it started in
   // the background, to be woken when that finishes. Nothing is thinking or spending meanwhile.
-  const waiting = !!last && [...last.events].reverse().find((e) => SETTLES.has(e.type) || e.type === 'user_message_delivered')?.type === 'result';
+  const waiting = phase?.type === 'result' || (phase?.type === 'compacted' && phase.data.trigger !== 'limit');
   const now = useNow(active && !pending);
+
+  // How full the context is: the latest reading in what's loaded, else the chat's last one.
+  const context = ([...events].reverse().find((e) => e.type === 'context')?.data as ContextReading | undefined) ?? chat?.context ?? null;
+
+  // Earlier runs not loaded yet. Loading them keeps your place: the distance from the bottom.
+  const earlier = chat && turns.length ? Math.max(0, chat.runs.findIndex((r) => r.id === turns[0].runId)) : 0;
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const anchor = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (anchor.current === null) return;
+    window.scrollTo(0, document.documentElement.scrollHeight - anchor.current);
+    anchor.current = null;
+  }, [events]);
+  async function showEarlier() {
+    if (!turns.length) return;
+    setLoadingEarlier(true);
+    try {
+      anchor.current = document.documentElement.scrollHeight - window.scrollY;
+      await loadEarlier(turns[0].runId);
+    } catch (e) {
+      anchor.current = null;
+      setError((e as Error).message);
+    } finally {
+      setLoadingEarlier(false);
+    }
+  }
 
   const { noteChat } = useShell();
   const models = useModels();
@@ -213,9 +254,15 @@ export function ChatPage({ id }: { id: string }) {
         </header>
 
         {!events.length && <Skeleton rows={2} />}
+        {earlier > 0 && (
+          <button type="button" className="btn btn-small earlier" onClick={showEarlier} disabled={loadingEarlier}>
+            {loadingEarlier ? 'Loading…' : 'Show earlier messages'}
+          </button>
+        )}
         {turns.map((run) => {
           const promptData = run.events.find((e) => e.type === 'prompt')?.data;
-          const prompt = promptData?.prompt as string | undefined;
+          // A run that only compacts has no message of yours to show.
+          const prompt = promptData?.compact ? undefined : (promptData?.prompt as string | undefined);
           const images = promptData?.images as string[] | undefined;
           const info = chat?.runs.find((r) => r.id === run.runId);
           const status = statusOf(run.events, info);
@@ -238,7 +285,7 @@ export function ChatPage({ id }: { id: string }) {
               Waiting for you
             </p>
           ) : (
-            <LiveOutput draft={draft} since={since} now={now} toolRunning={toolRunning} waiting={waiting} />
+            <LiveOutput draft={draft} since={since} now={now} toolRunning={toolRunning} waiting={waiting} compacting={compacting} />
           ))}
       </div>
 
@@ -276,6 +323,7 @@ export function ChatPage({ id }: { id: string }) {
             working={active}
             onStop={() => api(`/runs/${last.runId}/stop`, { method: 'POST' })}
             onCall={() => setCalling(true)}
+            extra={<ContextPill chatId={id} reading={context} autoPercent={chat.autoCompactPercent} working={active && !waiting} compacting={compacting} />}
             onSend={async ({ prompt, images, profile, model, effort, fast }) => {
               // Joins the running agent at its next step, or starts the chat's next run.
               await api(`/chats/${id}/messages`, { body: { text: prompt, images, profile, model, effort, fast } });
@@ -298,12 +346,14 @@ function LiveOutput({
   now,
   toolRunning,
   waiting,
+  compacting,
 }: {
   draft?: Draft;
   since?: number;
   now: number;
   toolRunning: boolean;
   waiting: boolean;
+  compacting: boolean;
 }) {
   if (draft?.kind === 'text' && draft.text) {
     return (
@@ -314,6 +364,15 @@ function LiveOutput({
   }
   const seconds = since ? Math.max(0, Math.round((now - since) / 1000)) : 0;
   const elapsed = seconds < 60 ? `${seconds}s` : seconds < 3600 ? `${Math.floor(seconds / 60)}m` : `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
+  if (compacting) {
+    return (
+      <p className="working" aria-live="polite">
+        <Dots />
+        Compacting the conversation, so it has room to carry on
+        <span className="working-time">{elapsed}</span>
+      </p>
+    );
+  }
   if (!draft && waiting) {
     return (
       <p className="working" aria-live="polite">
