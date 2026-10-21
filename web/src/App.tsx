@@ -8,6 +8,7 @@ import { ProjectPage } from './pages/ProjectPage';
 import { ProjectSettingsPage } from './pages/ProjectSettings';
 import { ShellProvider, TopBar } from './shell';
 import type { Run } from './types';
+import { LightboxHost } from './Lightbox';
 import { UpdateBanner } from './Update';
 
 function useHashRoute(): string[] {
@@ -83,6 +84,7 @@ export function App() {
         <UpdateBanner />
         {page}
       </main>
+      <LightboxHost />
     </ShellProvider>
   );
 }

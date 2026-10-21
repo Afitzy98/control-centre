@@ -1,5 +1,7 @@
+import { Expand } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Dots } from './components';
+import { openLightbox } from './Lightbox';
 
 // Charts and diagrams an agent writes into its reply: a ```chart block holds a Vega-Lite spec, a
 // ```mermaid block a diagram. Both libraries are large, so each loads the first time it's needed.
@@ -57,6 +59,10 @@ export function Viz({ kind, source, done }: { kind: VizKind; source: string; don
   }, [kind, source, done, scheme]);
 
   const what = kind === 'chart' ? 'chart' : 'diagram';
+  const expand = () => {
+    const svg = ref.current?.querySelector('svg');
+    if (svg) openLightbox({ kind: 'svg', svg, alt: what === 'chart' ? 'Chart' : 'Diagram' });
+  };
   if (error) {
     return (
       <figure className="viz viz-failed">
@@ -75,7 +81,13 @@ export function Viz({ kind, source, done }: { kind: VizKind; source: string; don
           <Dots />
         </p>
       )}
-      <div ref={ref} className="viz-body" />
+      {drawn && (
+        <button type="button" className="viz-expand" onClick={expand} aria-label={`Open the ${what} full screen`} title="Full screen">
+          <Expand size={16} />
+        </button>
+      )}
+      {/* A diagram opens with a tap anywhere on it; a chart keeps taps for its tooltips. */}
+      <div ref={ref} className="viz-body" onClick={kind === 'mermaid' && drawn ? expand : undefined} />
       {kind === 'chart' && done && drawn && <ChartData source={source} />}
     </figure>
   );

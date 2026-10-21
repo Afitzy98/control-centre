@@ -67,6 +67,9 @@ function buildHelper(): Promise<void> {
   return building;
 }
 
+// Find (or build) the helper as the server starts, so the first reading has the sensors too.
+if (!unavailable) void buildHelper();
+
 async function readSensors(): Promise<Sensors> {
   if (unavailable) return {};
   if (!helper) {

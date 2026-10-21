@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { api } from './api';
 import { uploadUrl } from './attachments';
 import { Markdown, Spinner } from './components';
+import { openLightbox } from './Lightbox';
 import { EFFORT_LABEL, modelName, useModels, type Effort } from './models';
 import type { RunEvent } from './types';
 import { cost, describeTool, duration, shortPath } from './util';
@@ -245,12 +246,22 @@ function CompactLine({ compact, live }: { compact: Compaction; live: boolean }) 
  * A message sent mid-run, where it was sent. Queued ones can be cancelled until the agent's next
  * turn boundary; one that moved to the next run shows there as that run's prompt instead.
  */
-/** Images you sent, on the right above the words; tap one to see it full size. */
+/** Images you sent, on the right above the words; tap one to see it full size and zoom. */
 export function SentImages({ ids }: { ids: string[] }) {
   return (
     <div className="sent-images">
       {ids.map((id) => (
-        <a key={id} href={uploadUrl(id)} target="_blank" rel="noreferrer" className="sent-image">
+        <a
+          key={id}
+          href={uploadUrl(id)}
+          target="_blank"
+          rel="noreferrer"
+          className="sent-image"
+          onClick={(e) => {
+            e.preventDefault();
+            openLightbox({ kind: 'image', src: uploadUrl(id), alt: 'Attached image' });
+          }}
+        >
           <img src={uploadUrl(id)} alt="Attached image" loading="lazy" />
         </a>
       ))}

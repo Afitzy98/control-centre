@@ -4,6 +4,7 @@ import { marked, type Token, type Tokens } from 'marked';
 import { useMemo, useState, type ReactNode } from 'react';
 import type { Project, RunStatus } from './types';
 import { hueFor, initials, STATUS_LABEL } from './util';
+import { openClickedImage } from './Lightbox';
 import { Viz, vizKind, type VizKind } from './Viz';
 
 export function Monogram({ name, size = 40 }: { name: string; size?: number }) {
@@ -266,9 +267,9 @@ function parts(text: string): Part[] {
 /** Agent output is markdown; sanitised because it can echo content from files or the web. */
 export function Markdown({ text }: { text: string }) {
   const split = useMemo(() => parts(text), [text]);
-  if (split.length === 1 && split[0].kind === 'html') return <div className="md" dangerouslySetInnerHTML={{ __html: split[0].html }} />;
+  if (split.length === 1 && split[0].kind === 'html') return <div className="md" onClick={openClickedImage} dangerouslySetInnerHTML={{ __html: split[0].html }} />;
   return (
-    <div className="md">
+    <div className="md" onClick={openClickedImage}>
       {split.map((part, i) =>
         part.kind === 'html' ? (
           <div key={i} className="md-part" dangerouslySetInnerHTML={{ __html: part.html }} />

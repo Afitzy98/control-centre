@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentQuery, StartAgent } from './agent.js';
+import { APP_ROOT } from './config.js';
 
 // A scripted stand-in for the SDK, enabled with FAKE_AGENT=1. It explores, edits a file, then
 // asks to run a command (unless the run has full access) — enough to exercise the UI. Like the
@@ -11,7 +12,8 @@ import type { AgentQuery, StartAgent } from './agent.js';
 // in the same turn, and ones that arrive after a turn start another. FAKE_AGENT_STEP_MS sets the
 // pace (default 900ms a step). A prompt that mentions "background" leaves work running after its
 // result, as Claude Code does with a background task, and wakes again when it finishes
-// (FAKE_AGENT_BACKGROUND_MS, default 10 minutes). Each turn fills a fifth of a 1M context window
+// (FAKE_AGENT_BACKGROUND_MS, default 10 minutes). One that mentions "chart" gets a reply with a chart,
+// a diagram and a picture by path, to try how they're drawn and opened. Each turn fills a fifth of a 1M context window
 // (FAKE_AGENT_CONTEXT_STEP), and /compact brings it back down, so compaction can be tried too.
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -164,6 +166,29 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
     return summary;
   }
 
+  /** A reply with each kind of picture: a chart, a diagram and an image shown by its path. */
+  async function* picturesTurn(): AsyncGenerator<SDKMessage, string> {
+    const dir = path.join(tmpdir(), 'control-centre-fake');
+    mkdirSync(dir, { recursive: true });
+    const image = path.join(dir, 'plot.png');
+    copyFileSync(path.join(APP_ROOT, 'web', 'public', 'apple-touch-icon.png'), image);
+    const chart = {
+      title: 'Build time by step',
+      data: { values: [{ step: 'Typecheck', s: 6.2 }, { step: 'Server build', s: 3.1 }, { step: 'Web build', s: 2.9 }, { step: 'Boot check', s: 4.4 }] },
+      mark: 'bar',
+      encoding: { y: { field: 'step', type: 'nominal', sort: '-x', title: null }, x: { field: 's', type: 'quantitative', title: 'Seconds' }, tooltip: [{ field: 'step' }, { field: 's' }] },
+    };
+    const reply = [
+      'Here is how the deploy spends its time.',
+      '```chart\n' + JSON.stringify(chart) + '\n```',
+      'And the path a deploy takes:',
+      '```mermaid\nflowchart TD\n  A[Push to main] --> B[Release tags vX.Y.Z]\n  B --> C[Updater sees the tag]\n  C --> D{Tree clean?}\n  D -- yes --> E[Typecheck and build]\n  D -- no --> C\n  E --> F[Boot check on a spare port]\n  F --> G[Restart when no agent runs]\n```',
+      `The logo, rendered:\n\n![The control centre logo](${image})`,
+    ].join('\n\n');
+    yield* say(reply);
+    return reply;
+  }
+
   /** A turn on a voice call: short spoken sentences, a question back, one quick look at a file. */
   async function* voiceTurn(said: string): AsyncGenerator<SDKMessage, string> {
     yield* say(`Okay. You said ${said.slice(0, 80)}. Let me check one thing in the project.`);
@@ -199,7 +224,13 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
         continue;
       }
       const voice = /^<voice-call>.*?<\/voice-call>\s*(?:<cut-off>.*?<\/cut-off>\s*)?/s.exec(prompt);
-      const summary = yield* voice ? voiceTurn(prompt.slice(voice[0].length)) : turn === 1 ? firstTurn(prompt) : laterTurn(prompt);
+      const summary = yield* voice
+        ? voiceTurn(prompt.slice(voice[0].length))
+        : /\bchart\b/i.test(prompt)
+          ? picturesTurn()
+          : turn === 1
+            ? firstTurn(prompt)
+            : laterTurn(prompt);
       if (interrupted) return;
       const step = Number(process.env.FAKE_AGENT_CONTEXT_STEP ?? 0.2) * WINDOW;
       contextUsed.set(sessionId, Math.min(WINDOW, (contextUsed.get(sessionId) ?? 20_000) + step));
