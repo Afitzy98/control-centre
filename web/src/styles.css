@@ -2888,6 +2888,63 @@ pre.out.failed {
   font-variant-numeric: tabular-nums;
 }
 
+/* A background command's latest output: a small terminal that follows its newest line. */
+.bg-output {
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+  overflow: hidden;
+}
+
+.bg-output summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 12px;
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.bg-output summary::-webkit-details-marker {
+  display: none;
+}
+
+.bg-output summary svg {
+  flex: none;
+  color: var(--accent);
+}
+
+.bg-output summary .one-line {
+  flex: 1;
+  min-width: 0;
+}
+
+.bg-output summary .thinking-chev {
+  color: var(--text-3);
+}
+
+.bg-output[open] summary .thinking-chev {
+  transform: rotate(90deg);
+}
+
+.bg-tail {
+  max-height: 11.5em;
+  margin: 0;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--line);
+  overflow-y: auto;
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* A longer line: what's running in the background wraps, with the dots and the time kept to the top. */
 .working.background {
   align-items: flex-start;

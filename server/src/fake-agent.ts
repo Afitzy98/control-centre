@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentQuery, StartAgent } from './agent.js';
 
@@ -202,7 +205,25 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
       // A background job is listed as it starts, within the turn, as Claude Code does.
       const background = /background/i.test(prompt);
       const task = { task_id: randomUUID().slice(0, 8), task_type: 'local_bash', description: 'Run the nightly import' };
-      if (background) yield msg({ type: 'system', subtype: 'background_tasks_changed', session_id: sessionId, tasks: [task] });
+      // Its output goes to a file, as Claude Code's does, a line a second with a progress bar redrawn by \r.
+      const outputDir = path.join(tmpdir(), 'control-centre-fake', 'tasks');
+      const outputFile = path.join(outputDir, `${task.task_id}.output`);
+      let progress: ReturnType<typeof setInterval> | undefined;
+      if (background) {
+        const id = randomUUID();
+        yield assistant([{ type: 'tool_use', id, name: 'Bash', input: { command: 'npm run import', description: task.description, run_in_background: true } }]);
+        mkdirSync(outputDir, { recursive: true });
+        writeFileSync(outputFile, '> import\n\x1b[32mStarting the nightly import\x1b[0m\n');
+        let n = 0;
+        progress = setInterval(() => {
+          n++;
+          const bar = (k: number) => `[${'#'.repeat(k % 21)}${' '.repeat(20 - (k % 21))}] ${Math.min(100, k * 4)}%`;
+          appendFileSync(outputFile, `Imported batch ${n}: ${n * 12} games\n${n % 3 === 0 ? `${bar(n - 1)}\r${bar(n)}\n` : ''}`);
+        }, 1000);
+        signal.addEventListener('abort', () => clearInterval(progress), { once: true });
+        yield toolResult(id, `Command running in background with ID: ${task.task_id}. Output is being written to: ${outputFile}`);
+        yield msg({ type: 'system', subtype: 'background_tasks_changed', session_id: sessionId, tasks: [task] });
+      }
       yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: summary, total_cost_usd: 0.0412 * turn, duration_ms: Date.now() - started, num_turns: 6 * turn, ...fastMode });
       if (background) {
         // Messages that arrive while it runs are answered; the agent wakes when it finishes.
@@ -219,6 +240,7 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
           yield* say(reply);
           yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: reply, total_cost_usd: 0.0412 * turn, duration_ms: Date.now() - started, num_turns: 6 * turn, ...fastMode });
         }
+        clearInterval(progress);
         if (interrupted || signal.aborted) return;
         yield msg({ type: 'system', subtype: 'background_tasks_changed', session_id: sessionId, tasks: [] });
         const done = 'The background job finished. Everything passed.';

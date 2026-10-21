@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, refreshAll, usePolled } from '../api';
 import { ChevronRight } from 'lucide-react';
-import { Dots, Markdown, ProjectIcon, SelectPill, Skeleton } from '../components';
+import { Dots, Markdown, ProjectIcon, SelectPill, Skeleton, Spinner } from '../components';
 import { CallBar, carryCall, takeCall } from '../Call';
 import { Composer } from '../Composer';
 import { ContextPill } from '../Context';
@@ -21,7 +21,7 @@ export interface Draft {
 
 interface TransientEvent {
   transient: true;
-  type: 'text_delta' | 'thinking';
+  type: 'text_delta' | 'thinking' | 'background_output';
   key: string;
   offset: number;
   text: string;
@@ -42,16 +42,21 @@ const SETTLES = new Set(['text', 'tool_use', 'result', 'error', 'end', 'compacte
 function useChatEvents(id: string) {
   const [events, setEvents] = useState<ChatEvent[]>([]);
   const [drafts, setDrafts] = useState<ReadonlyMap<string, Draft>>(new Map());
+  // The latest lines of each background command, by task id: whole each time, never stored.
+  const [outputs, setOutputs] = useState<ReadonlyMap<string, string>>(new Map());
 
   useEffect(() => {
     setEvents([]);
     setDrafts(new Map());
+    setOutputs(new Map());
     const working = new Map<string, Draft>();
+    const tails = new Map<string, string>();
     let frame = 0;
     // Deltas arrive many times a second: show them once per frame.
     const flush = () => {
       frame = 0;
       setDrafts(new Map(working));
+      setOutputs(new Map(tails));
     };
     const schedule = () => (frame ||= requestAnimationFrame(flush));
 
@@ -59,6 +64,11 @@ function useChatEvents(id: string) {
     const source = new EventSource(`/api/chats/${id}/events?recent=1`);
     source.onmessage = (msg) => {
       const data = JSON.parse(msg.data) as ChatEvent | TransientEvent;
+      if ('transient' in data && data.type === 'background_output') {
+        tails.set(data.key, data.text);
+        schedule();
+        return;
+      }
       if ('transient' in data) {
         let draft = working.get(data.runId);
         if (!draft || draft.key !== data.key) {
@@ -91,7 +101,7 @@ function useChatEvents(id: string) {
     });
   }
 
-  return { events, drafts, loadEarlier };
+  return { events, drafts, outputs, loadEarlier };
 }
 
 /** The current time, ticking every second while `on`. */
@@ -143,7 +153,7 @@ function useStickToBottom(deps: unknown[]) {
 export function ChatPage({ id }: { id: string }) {
   const [chat, setChat] = useState<Chat | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const { events, drafts, loadEarlier } = useChatEvents(id);
+  const { events, drafts, outputs, loadEarlier } = useChatEvents(id);
   const [carried] = useState(() => takeCall(id));
   const [calling, setCalling] = useState(carried);
 
@@ -187,7 +197,7 @@ export function ChatPage({ id }: { id: string }) {
   const waiting = phase?.type === 'result' || (phase?.type === 'compacted' && phase.data.trigger !== 'limit');
   const now = useNow(active && !pending);
   // What Claude Code is running in the background for the agent, as it last said.
-  const background = ((last && [...last.events].reverse().find((e) => e.type === 'background')?.data.tasks) ?? []) as { description: string }[];
+  const background = ((last && [...last.events].reverse().find((e) => e.type === 'background')?.data.tasks) ?? []) as { id?: string; description: string }[];
 
   // How full the context is: the latest reading in what's loaded, else the chat's last one.
   const context = ([...events].reverse().find((e) => e.type === 'context')?.data as ContextReading | undefined) ?? chat?.context ?? null;
@@ -299,6 +309,7 @@ export function ChatPage({ id }: { id: string }) {
             </section>
           );
         })}
+        {active && <BackgroundOutput tasks={background} outputs={outputs} />}
         {active &&
           (pending ? (
             <p className="working waiting" aria-live="polite">
@@ -430,6 +441,48 @@ function LiveOutput({
     <p className="working" aria-live="polite">
       {line}
     </p>
+  );
+}
+
+/** A small terminal per background command, following its latest lines while it runs. */
+function BackgroundOutput({ tasks, outputs }: { tasks: { id?: string; description: string }[]; outputs: ReadonlyMap<string, string> }) {
+  const shown = tasks.filter((t) => t.id && outputs.get(t.id));
+  if (!shown.length) return null;
+  return (
+    <>
+      {shown.map((t) => (
+        <details className="bg-output" key={t.id} open>
+          <summary>
+            <Spinner size={13} />
+            <span className="one-line">{t.description || 'Background command'}</span>
+            <ChevronRight size={14} className="thinking-chev" aria-hidden />
+          </summary>
+          <Tail text={outputs.get(t.id!)!} />
+        </details>
+      ))}
+    </>
+  );
+}
+
+/** Output that keeps its newest line in view, unless you've scrolled up to read. */
+function Tail({ text }: { text: string }) {
+  const ref = useRef<HTMLPreElement>(null);
+  const atEnd = useRef(true);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && atEnd.current) el.scrollTop = el.scrollHeight;
+  }, [text]);
+  return (
+    <pre
+      ref={ref}
+      className="bg-tail"
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        atEnd.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
+      }}
+    >
+      {text}
+    </pre>
   );
 }
 

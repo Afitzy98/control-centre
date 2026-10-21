@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import type { EffortLevel, HookCallbackMatcher, Options, PermissionResult, PermissionUpdate, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentQuery, StartAgent } from './agent.js';
 import { config } from './config.js';
@@ -92,10 +93,11 @@ export interface MessageOptions {
  * with no id, so they never move Last-Event-ID; the complete text arrives as a stored event.
  */
 export interface TransientEvent {
-  type: 'text_delta' | 'thinking';
-  /** Which block: the message id and block index. */
+  /** background_output: the latest lines of a background command's output, whole each time. */
+  type: 'text_delta' | 'thinking' | 'background_output';
+  /** Which block: the message id and block index. For background output, the task id. */
   key: string;
-  /** Where `text` starts in the block, so a client can drop what it already has. */
+  /** Where `text` starts in the block, so a client can drop what it already has. 0 for background output. */
   offset: number;
   text: string;
   runId: string;
@@ -203,6 +205,10 @@ interface ActiveRun {
   background: { id: string; description: string; type: string }[];
   /** Its turn is over but that work is still going: kept open, so you can keep talking to it meanwhile. */
   heldForBackground?: boolean;
+  /** Where Claude Code writes each background command's output (by task id), its latest lines, and the timer following them. */
+  outputs: Map<string, string>;
+  tails: Map<string, string>;
+  tailTimer?: ReturnType<typeof setInterval>;
   /** A run started only to compact the chat: its prompt is /compact, and there's no reply to show. */
   compactRun: boolean;
   /** The turn going now is a /compact this run sent, not work: its result isn't the run's reply. */
@@ -259,6 +265,45 @@ export const CHAT_PAGE_RUNS = 10;
 const UNREAD = `r.status IN ('done', 'error') AND r.prompt <> '/compact'
   AND r.finished_at > COALESCE((SELECT seen_at FROM chat_seen WHERE chat_id = r.chat_id), 0)`;
 
+// How much of a background command's output the chat follows: the last lines of its last few KB.
+const TAIL_BYTES = 16_384;
+const TAIL_LINES = 30;
+const ANSI = /\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07]*\x07/g;
+
+/** The last lines of a file as a terminal would show them: colour codes out, and a carriage return redraws its line. */
+function tailOf(file: string): string | null {
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, 'r');
+    const size = fstatSync(fd).size;
+    const start = Math.max(0, size - TAIL_BYTES);
+    const buf = Buffer.alloc(size - start);
+    readSync(fd, buf, 0, buf.length, start);
+    let lines = buf
+      .toString('utf8')
+      .replace(ANSI, '')
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .map((line) => line.slice(line.lastIndexOf('\r') + 1));
+    if (start > 0) lines = lines.slice(1); // the first may be cut mid-line
+    while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+    return lines.slice(-TAIL_LINES).join('\n');
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/** A background command's id and output file, from the tool result Claude Code answers its start with. */
+function backgroundOutput(text: string): { id: string; file: string } | null {
+  const file = /Output is being written to:\s*(\S+\.output)\b/.exec(text)?.[1];
+  // Only Claude Code's own task output files.
+  if (!file || !/\/tasks\/[\w-]+\.output$/.test(file)) return null;
+  const id = /with ID:\s*([\w-]+)/.exec(text)?.[1] ?? file.slice(file.lastIndexOf('/') + 1, -'.output'.length);
+  return { id, file };
+}
+
 const toEvent = (r: EventRow): RunEvent => ({ id: r.id, seq: r.seq, type: r.type, data: JSON.parse(r.data), at: r.created_at });
 
 /** The first non-empty line of a result, without leading markdown, for list previews. */
@@ -275,6 +320,7 @@ const SYSTEM_APPEND = [
   'For a command that takes more than a minute or two (a build, a download, a long test run), start it in the background',
   '(run_in_background) and end your turn, saying what is running, rather than waiting on it or polling it with sleep loops:',
   'you are woken when it finishes, and the user can keep talking to you meanwhile.',
+  'Background the long command itself, not a detached process (nohup, &) plus a loop waiting on it: the user sees a background command\'s output live.',
   'Use subagents (the Agent tool) for independent pieces of work that can run in parallel, or to search widely without filling your context.',
   'Finish every task with a short plain summary: what you did, which files changed, and anything left for the user to decide.',
 ].join(' ');
@@ -483,18 +529,51 @@ export class RunManager {
     };
   }
 
-  /** The block each of a chat's runs is writing now, in full: what a client that just connected has missed. */
+  /**
+   * The block each of a chat's runs is writing now, in full, and the latest lines of its background
+   * commands: what a client that just connected has missed.
+   */
   drafts(chatId: string): TransientEvent[] {
-    return [...this.active.values()]
-      .filter((run) => run.chatId === chatId && run.draft)
-      .map((run) => ({
-        type: run.draft!.kind === 'text' ? 'text_delta' : 'thinking',
-        key: run.draft!.key,
-        offset: 0,
-        text: run.draft!.text,
-        runId: run.id,
-        at: Date.now(),
-      }));
+    const runs = [...this.active.values()].filter((run) => run.chatId === chatId);
+    const at = Date.now();
+    return [
+      ...runs
+        .filter((run) => run.draft)
+        .map((run): TransientEvent => ({
+          type: run.draft!.kind === 'text' ? 'text_delta' : 'thinking',
+          key: run.draft!.key,
+          offset: 0,
+          text: run.draft!.text,
+          runId: run.id,
+          at,
+        })),
+      ...runs.flatMap((run) =>
+        [...run.tails].map(([key, text]): TransientEvent => ({ type: 'background_output', key, offset: 0, text, runId: run.id, at })),
+      ),
+    ];
+  }
+
+  /** Follows the output of the run's background commands while any run, passing on their latest lines when they change. */
+  private followOutput(run: ActiveRun): void {
+    if (run.tailTimer || !run.background.length) return;
+    const tick = () => {
+      const live = new Set(run.background.map((t) => t.id));
+      for (const id of run.tails.keys()) if (!live.has(id)) run.tails.delete(id);
+      if (!live.size || run.finished) {
+        clearInterval(run.tailTimer);
+        run.tailTimer = undefined;
+        return;
+      }
+      for (const id of live) {
+        const file = run.outputs.get(id);
+        const tail = file && tailOf(file);
+        if (!tail || tail === run.tails.get(id)) continue;
+        run.tails.set(id, tail);
+        this.transient(run, 'background_output', id, 0, tail);
+      }
+    };
+    run.tailTimer = setInterval(tick, 1000);
+    tick();
   }
 
   private transient(run: ActiveRun, type: TransientEvent['type'], key: string, offset: number, text: string): void {
@@ -589,6 +668,8 @@ export class RunManager {
       images: opts.images,
       compactRun: Boolean(opts.compact),
       background: [],
+      outputs: new Map(),
+      tails: new Map(),
       draft: null,
       abort: new AbortController(),
       stopping: false,
@@ -940,7 +1021,8 @@ export class RunManager {
             .map((t: any) => ({ id: String(t.task_id), description: String(t.description ?? ''), type: String(t.task_type ?? '') }));
           const same = tasks.length === active.background.length && tasks.every((t: { id: string }, i: number) => t.id === active.background[i].id);
           active.background = tasks;
-          if (!same) this.emit(active, 'background', { tasks: tasks.map(({ description, type }: { description: string; type: string }) => ({ description, type })) });
+          if (!same) this.emit(active, 'background', { tasks });
+          this.followOutput(active);
           if (!tasks.length && active.heldForBackground) this.backgroundDone(active);
         } else if (m.subtype === 'compact_boundary') {
           const meta = m.compact_metadata ?? {};
@@ -983,11 +1065,18 @@ export class RunManager {
         if (!Array.isArray(content)) break;
         for (const block of content) {
           if (block.type === 'tool_result') {
+            const text = toolResultText(block.content);
             this.emit(active, 'tool_result', {
               toolUseId: block.tool_use_id,
               isError: Boolean(block.is_error),
-              output: truncate(toolResultText(block.content), 3000),
+              output: truncate(text, 3000),
             });
+            // A command sent to the background: follow its output, to show while it runs.
+            const output = backgroundOutput(text);
+            if (output) {
+              active.outputs.set(output.id, output.file);
+              this.followOutput(active);
+            }
           }
         }
         break;
@@ -1147,6 +1236,7 @@ export class RunManager {
   private finish(active: ActiveRun, status: RunStatus): void {
     if (active.finished) return;
     active.finished = true;
+    clearInterval(active.tailTimer);
     active.input.close();
     this.active.delete(active.id);
     if (!active.interrupted) {
