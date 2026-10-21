@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { config } from './config.js';
-import { ValidationError } from './projects.js';
+import { listProjects, ValidationError } from './projects.js';
 
 // Images you attach to a message (a screenshot, a photo), kept in DATA_DIR/uploads and named by
 // a random id. The agent gets them inline with the message; the chat shows them from here.
@@ -55,4 +56,35 @@ export function imageBlock(id: string) {
     type: 'image' as const,
     source: { type: 'base64' as const, media_type: upload.type as 'image/png', data: readFileSync(upload.file).toString('base64') },
   };
+}
+
+// Images an agent shows in its reply (a plot it rendered), by absolute path: only image files,
+// and only inside a project's folder, the plots folder agents are given, or the temp folders.
+
+const LOCAL_TYPES: Record<string, string> = { ...TYPE_OF, jpeg: 'image/jpeg', svg: 'image/svg+xml' };
+
+/** Where agents save the plots they render, passed to them as CONTROL_CENTRE_PLOTS. */
+export const plotsDir = () => path.join(config.dataDir, 'plots');
+
+/** A local image's file and type, or undefined if it isn't one the chat may show. */
+export function localImage(requested: string): { file: string; type: string } | undefined {
+  if (!path.isAbsolute(requested)) return undefined;
+  let file: string;
+  try {
+    file = realpathSync(requested);
+  } catch {
+    return undefined;
+  }
+  // The file itself, not just the name asked for: a link called plot.png could lead anywhere.
+  const type = LOCAL_TYPES[path.extname(file).slice(1).toLowerCase()];
+  if (!type) return undefined;
+  const roots = [plotsDir(), tmpdir(), '/tmp', ...listProjects().map((p) => p.path)].flatMap((root) => {
+    try {
+      return [realpathSync(root)];
+    } catch {
+      return [];
+    }
+  });
+  const inside = roots.some((root) => file.startsWith(root.endsWith(path.sep) ? root : root + path.sep));
+  return inside && statSync(file).isFile() ? { file, type } : undefined;
 }

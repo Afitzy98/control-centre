@@ -1,9 +1,10 @@
 import DOMPurify from 'dompurify';
 import { ChevronDown, ChevronRight, CircleAlert, CircleCheck, CirclePause, CircleX, Laptop, LoaderCircle } from 'lucide-react';
-import { marked } from 'marked';
+import { marked, type Token, type Tokens } from 'marked';
 import { useMemo, useState, type ReactNode } from 'react';
 import type { Project, RunStatus } from './types';
 import { hueFor, initials, STATUS_LABEL } from './util';
+import { Viz, vizKind, type VizKind } from './Viz';
 
 export function Monogram({ name, size = 40 }: { name: string; size?: number }) {
   return (
@@ -226,12 +227,55 @@ export function Skeleton({ rows = 3 }: { rows?: number }) {
 }
 
 marked.setOptions({ gfm: true, breaks: true });
+// An image the agent shows by its absolute path on this Mac (a plot it rendered) comes through /api/files.
+function localImage(token: Token) {
+  if (token.type !== 'image') return;
+  const href = token.href.startsWith('file://') ? decodeURI(token.href.slice('file://'.length)) : token.href;
+  if (href.startsWith('/') && !href.startsWith('//') && !href.startsWith('/api/')) token.href = `/api/files?path=${encodeURIComponent(href)}`;
+}
+
+const toHtml = (tokens: Token[]) =>
+  DOMPurify.sanitize(marked.parser(tokens), { ADD_ATTR: ['target'] }).replace(/<a /g, '<a target="_blank" rel="noreferrer" ');
+
+type Part = { kind: 'html'; html: string } | { kind: VizKind; source: string; done: boolean };
+
+/** Prose as HTML, with each chart or diagram block taken out to be drawn. */
+function parts(text: string): Part[] {
+  const tokens = marked.lexer(text);
+  marked.walkTokens(tokens, localImage);
+  const out: Part[] = [];
+  let run: Token[] = [];
+  const flush = () => {
+    if (run.length) out.push({ kind: 'html', html: toHtml(run) });
+    run = [];
+  };
+  for (const token of tokens) {
+    const kind = token.type === 'code' ? vizKind(token.lang) : null;
+    if (!kind) {
+      run.push(token);
+      continue;
+    }
+    flush();
+    // Still being written while the closing fence hasn't arrived.
+    out.push({ kind, source: (token as Tokens.Code).text, done: /\n\s*(`{3,}|~{3,})\s*$/.test(token.raw) });
+  }
+  flush();
+  return out;
+}
 
 /** Agent output is markdown; sanitised because it can echo content from files or the web. */
 export function Markdown({ text }: { text: string }) {
-  const html = useMemo(() => {
-    const raw = marked.parse(text, { async: false }) as string;
-    return DOMPurify.sanitize(raw, { ADD_ATTR: ['target'] }).replace(/<a /g, '<a target="_blank" rel="noreferrer" ');
-  }, [text]);
-  return <div className="md" dangerouslySetInnerHTML={{ __html: html }} />;
+  const split = useMemo(() => parts(text), [text]);
+  if (split.length === 1 && split[0].kind === 'html') return <div className="md" dangerouslySetInnerHTML={{ __html: split[0].html }} />;
+  return (
+    <div className="md">
+      {split.map((part, i) =>
+        part.kind === 'html' ? (
+          <div key={i} className="md-part" dangerouslySetInnerHTML={{ __html: part.html }} />
+        ) : (
+          <Viz key={i} kind={part.kind} source={part.source} done={part.done} />
+        ),
+      )}
+    </div>
+  );
 }

@@ -401,6 +401,8 @@ export function speakableEnd(text: string, from: number): number {
 /** Markdown as it would be said: no symbols, code left on screen, paths as their file names. */
 export function toSpeech(markdown: string): string[] {
   const text = markdown
+    .replace(/```(?:chart|vega-lite|vegalite|vega)\s*\n[\s\S]*?(```|$)/gi, '\n(I’ve put a chart in the chat.)\n')
+    .replace(/```mermaid\s*\n[\s\S]*?(```|$)/gi, '\n(I’ve put a diagram in the chat.)\n')
     .replace(/```[\s\S]*?(```|$)/g, '\n(There’s code on screen.)\n')
     .replace(/^\s*\|.*\|\s*$/gm, '') // tables don't read aloud
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')

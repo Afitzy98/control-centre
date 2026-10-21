@@ -42,6 +42,21 @@
   --glow-1: rgba(74, 226, 144, 0.06);
   --glow-2: rgba(69, 203, 224, 0.045);
 
+  /* Charts (Viz.tsx): six categorical hues in a fixed order, checked for colour-blind separation
+     on this surface; a one-hue ramp for amounts; blue to orange through grey for above and below.
+     No yellow or amber, which mean "needs your approval". */
+  --viz-1: #1fa565;
+  --viz-2: #3987e5;
+  --viz-3: #d95926;
+  --viz-4: #22a3b8;
+  --viz-5: #d55181;
+  --viz-6: #9085e9;
+  --viz-ramp-1: #183a2b;
+  --viz-ramp-2: #8ef0bc;
+  --viz-div-1: #3987e5;
+  --viz-div-2: #2c3331;
+  --viz-div-3: #d95926;
+
   --font-title: 'Bricolage Grotesque Variable', 'Geist Variable', system-ui, sans-serif;
   --font: 'Geist Variable', -apple-system, system-ui, sans-serif;
   --mono: 'Geist Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
@@ -92,6 +107,17 @@
     --shadow: 0 1px 2px rgba(20, 40, 30, 0.04), 0 8px 24px -14px rgba(20, 40, 30, 0.2);
     --glow-1: rgba(18, 163, 86, 0.06);
     --glow-2: rgba(10, 147, 173, 0.05);
+    --viz-1: #12a356;
+    --viz-2: #2a78d6;
+    --viz-3: #eb6834;
+    --viz-4: #0a93ad;
+    --viz-5: #d4558a;
+    --viz-6: #6250d6;
+    --viz-ramp-1: #d4f1e0;
+    --viz-ramp-2: #0b6b37;
+    --viz-div-1: #2a78d6;
+    --viz-div-2: #e6e9e6;
+    --viz-div-3: #eb6834;
     color-scheme: light;
   }
 }
@@ -1918,6 +1944,132 @@ textarea {
   text-align: left;
 }
 
+.md img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0.4em 0;
+  border-radius: 12px;
+  background: #fff; /* plots are usually drawn on white */
+}
+
+/* A reply with a chart in it comes in parts: prose, the chart, more prose. */
+.md-part > :first-child {
+  margin-top: 0;
+}
+
+.md-part > :last-child {
+  margin-bottom: 0.7em;
+}
+
+.md > .md-part:last-child > :last-child {
+  margin-bottom: 0;
+}
+
+/* Charts and diagrams the agent writes, drawn in the app's colours (Viz.tsx). */
+.viz {
+  margin: 0.3em 0 0.9em;
+  padding: 14px 14px 10px;
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.md > .viz:last-child {
+  margin-bottom: 0;
+}
+
+.viz-body {
+  width: 100%;
+}
+
+.viz-chart .viz-body svg {
+  display: block;
+  max-width: 100%;
+}
+
+.viz-mermaid .viz-body {
+  overflow-x: auto;
+}
+
+.viz-mermaid .viz-body svg {
+  display: block;
+  margin: 0 auto;
+  height: auto;
+}
+
+.viz-wait {
+  margin: 0;
+  min-height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--text-3);
+  font: 12px var(--mono);
+}
+
+.viz-data {
+  margin-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.viz-data summary {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  color: var(--text-3);
+  font: 12px var(--mono);
+  cursor: pointer;
+  list-style: none;
+}
+
+.viz-data summary::-webkit-details-marker {
+  display: none;
+}
+
+.viz-table {
+  max-height: 280px;
+  overflow: auto;
+}
+
+.md .viz-table table {
+  display: table;
+  margin: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.viz-failed figcaption {
+  margin-bottom: 8px;
+  color: var(--text-3);
+  font: 12px var(--mono);
+}
+
+.viz-failed pre {
+  margin: 0;
+  max-height: 240px;
+}
+
+/* Vega's tooltip, which it places on the page itself. */
+#vg-tooltip-element.custom-theme {
+  padding: 6px 9px;
+  border-radius: 9px;
+  background: var(--surface-3);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow);
+  font: 12px/1.45 var(--font);
+}
+
+#vg-tooltip-element.custom-theme td.key {
+  color: var(--text-3);
+}
+
+#vg-tooltip-element.custom-theme h2 {
+  font-size: 13px;
+}
+
 /* The agent's work: one quiet line per step, open one for the command, diff or output. */
 .steps {
   list-style: none;
@@ -2877,7 +3029,8 @@ pre.out.failed {
 
 /* --- Live output: the text as it's written, and the thinking line ------------------------ */
 
-.live-text .md > :last-child::after {
+.live-text .md > :not(.md-part, .viz):last-child::after,
+.live-text .md > .md-part:last-child > :last-child::after {
   content: '▍';
   margin-left: 2px;
   color: var(--accent);

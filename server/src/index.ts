@@ -25,7 +25,7 @@ import { CHAT_PAGE_RUNS, RunManager, type ApprovalDecision, type ChatEvent, type
 import { engineAvailable, offerCall, touchEngine, warmEngine } from './callengine.js';
 import { sttAvailable, transcribe, warmStt } from './stt.js';
 import { synthesize, voiceEngine, voiceReady, VOICES, warm } from './tts.js';
-import { checkImages, IMAGE_TYPES, saveUpload, uploadFile } from './uploads.js';
+import { checkImages, IMAGE_TYPES, localImage, saveUpload, uploadFile } from './uploads.js';
 import { readUsage } from './usage.js';
 
 ensureGeneralProject();
@@ -378,6 +378,19 @@ app.get('/api/uploads/:id', (req, res) => {
     'Cache-Control': 'private, max-age=31536000, immutable',
   });
   res.sendFile(upload.file);
+});
+
+// A plot or picture an agent put in its reply, by its path on this Mac (see localImage).
+app.get('/api/files', (req, res) => {
+  const image = typeof req.query.path === 'string' ? localImage(req.query.path) : undefined;
+  if (!image) return void res.status(404).json({ error: 'Image not found' });
+  res.set({
+    'Content-Type': image.type,
+    'Content-Security-Policy': 'sandbox',
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'private, no-cache',
+  });
+  res.sendFile(image.file, { dotfiles: 'allow' });
 });
 
 // --- Voice calls: natural speech made on this Mac -------------------------------------

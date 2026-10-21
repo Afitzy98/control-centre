@@ -1,13 +1,13 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
+import { closeSync, fstatSync, mkdirSync, openSync, readSync } from 'node:fs';
 import type { EffortLevel, HookCallbackMatcher, Options, PermissionResult, PermissionUpdate, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentQuery, StartAgent } from './agent.js';
 import { config } from './config.js';
 import { db } from './db.js';
 import { ValidationError, type Profile, type Project } from './projects.js';
 import { supportsAdaptiveThinking } from './models.js';
-import { imageBlock } from './uploads.js';
+import { imageBlock, plotsDir } from './uploads.js';
 import { recordRateLimit } from './usage.js';
 
 export type RunStatus = 'running' | 'waiting' | 'done' | 'error' | 'stopped' | 'interrupted';
@@ -322,6 +322,18 @@ const SYSTEM_APPEND = [
   'Background the long command itself, not a detached process (nohup, &) plus a loop waiting on it: the user sees a background command\'s output live.',
   'Use subagents (the Agent tool) for independent pieces of work that can run in parallel, or to search widely without filling your context.',
   'Finish every task with a short plain summary: what you did, which files changed, and anything left for the user to decide.',
+  // The chat draws these (Markdown in web/src/components.tsx, Viz.tsx), themed for its light and dark modes.
+  'The chat draws charts and diagrams, so show things visually whenever a picture explains them better than words:',
+  'when you have measured, counted, compared or analysed something (benchmarks, timings, sizes, costs, usage, test results, logs, trends, distributions, query results),',
+  'put a chart beside your explanation without being asked, and use a diagram to explain an architecture, a flow, a sequence of calls, a state machine or how parts relate.',
+  'Choose the form by the job: bars to compare amounts, lines for change over time, a scatter for a relationship, a histogram for a distribution; one clear visual beats several,',
+  'and a couple of numbers or a short list stay as words or a table.',
+  'For a chart, write a fenced code block with the language `chart` holding a Vega-Lite v6 JSON spec with its data inline (data.values, real numbers you have, never invented ones).',
+  'Leave out width, background, colours and fonts: the chat themes the chart and fits it to a phone screen. Give it a short title, axis titles with units, and tooltips;',
+  'use at most six colour series (fold the rest into "Other"), one y-axis, and prefer horizontal bars when labels are long.',
+  'For a diagram, write a fenced `mermaid` block, laid out to fit a narrow phone screen (top-down flowcharts, short labels).',
+  'For what those cannot draw (maps, images, dense scientific plots), render a PNG with a plotting library (matplotlib through `uv run --with matplotlib` works here),',
+  'save it in the folder named by $CONTROL_CENTRE_PLOTS (or the project), and show it with markdown image syntax and its absolute path: ![what it shows](/absolute/path.png).',
 ].join(' ');
 
 function truncate(value: unknown, max = MAX_TEXT): unknown {
@@ -872,13 +884,15 @@ export class RunManager {
   }
 
   private buildOptions(active: ActiveRun, project: Project, run: Run): Options {
+    mkdirSync(plotsDir(), { recursive: true });
     const options: Options = {
       cwd: project.path,
       abortController: active.abort,
       settingSources: ['user', 'project', 'local'], // loads CLAUDE.md and your Claude Code settings
       systemPrompt: { type: 'preset', preset: 'claude_code', append: SYSTEM_APPEND },
       // The run's id lets `scripts/service.sh deploy` tell its own run from the others a restart waits on.
-      env: { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: 'control-centre/0.1', CONTROL_CENTRE_RUN_ID: active.id },
+      // CONTROL_CENTRE_PLOTS: where it can save plots it shows in its reply (served by /api/files).
+      env: { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: 'control-centre/0.1', CONTROL_CENTRE_RUN_ID: active.id, CONTROL_CENTRE_PLOTS: plotsDir() },
       canUseTool: (toolName, input, { signal, suggestions }) =>
         this.requestApproval(active, toolName, input, signal, suggestions),
       // A finished tool call is a turn boundary: Claude Code waits for these hooks before its next
