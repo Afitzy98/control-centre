@@ -252,17 +252,17 @@ pre {
   min-height: 100dvh;
 }
 
-/* On a desk the pages and the chat read larger, as if zoomed to 125%; the sidebar keeps its size.
+/* On a desk the pages and the chat read larger, as if zoomed to 115%; the sidebar keeps its size.
    Narrower desks get a little less, so the column still has room beside the sidebar. */
 @media (min-width: 900px) {
   .main {
-    zoom: 1.12;
+    zoom: 1.06;
   }
 }
 
 @media (min-width: 1240px) {
   .main {
-    zoom: 1.25;
+    zoom: 1.15;
   }
 }
 
