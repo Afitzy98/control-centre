@@ -17,6 +17,7 @@ import argparse
 import asyncio
 import os
 import re
+import signal
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
@@ -40,6 +41,8 @@ from pipecat.frames.frames import (
     TTSSpeakFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
+    VADUserStartedSpeakingFrame,
+    VADUserStoppedSpeakingFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
@@ -54,6 +57,10 @@ from pipecat.services.stt_service import SegmentedSTTService
 from pipecat.services.tts_service import TTSService
 from pipecat.transcriptions.language import Language
 from pipecat.transports.base_transport import TransportParams
+from pipecat.turns.types import ProcessFrameResult
+from pipecat.turns.user_start.base_user_turn_start_strategy import BaseUserTurnStartStrategy
+from pipecat.turns.user_start.transcription_user_turn_start_strategy import TranscriptionUserTurnStartStrategy
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.transports.smallwebrtc.request_handler import SmallWebRTCRequest, SmallWebRTCRequestHandler
 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 from pipecat.utils.time import time_now_iso8601
@@ -315,12 +322,84 @@ class KokoroMLXTTS(TTSService):
             await self.stop_ttfb_metrics()
 
 
+# What people say to show they're listening, not to take a turn. Said over the agent's voice, they
+# don't stop it.
+BACKCHANNEL = re.compile(
+    r"^(?:\s*(?:h*m+|mm+-?hm+|m+-?hm+|uh-?huh|ah+|oh+|yeah|yep|yes|yup|ok(?:ay)?|right|sure|cool|nice|great|"
+    r"got it|i see|true|exactly|totally|alright|all right|fine|perfect|wow|haha|ha)[\s.,!?…-]*)+$",
+    re.I,
+)
+# Talking over the voice for this long is a turn, backchannel or not: someone with something to say.
+BARGE_IN_SECS = 1.0
+
+
+class BargeIn(BaseUserTurnStartStrategy):
+    """When your turn starts. While the agent's voice is quiet, as soon as you make a sound (VAD).
+    While it's speaking, only once you've said something that isn't a backchannel ("mm-hm",
+    "yeah", "okay"), or kept talking for a second: so listening noises, and the voice's own echo,
+    don't cut it off, but "wait" or "no, hang on" does."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._bot_speaking = False
+        self._long: asyncio.Task | None = None
+
+    def _cancel_long(self):
+        if self._long:
+            self._long.cancel()
+            self._long = None
+
+    async def _talked_long(self):
+        await asyncio.sleep(BARGE_IN_SECS)
+        self._long = None
+        await self.trigger_user_turn_started()
+
+    async def handle_user_turn_started(self):
+        self._cancel_long()
+
+    async def cleanup(self):
+        self._cancel_long()
+        await super().cleanup()
+
+    async def process_frame(self, frame: Frame) -> ProcessFrameResult:
+        if isinstance(frame, BotStartedSpeakingFrame):
+            self._bot_speaking = True
+        elif isinstance(frame, BotStoppedSpeakingFrame):
+            self._bot_speaking = False
+        elif isinstance(frame, VADUserStartedSpeakingFrame):
+            if not self._bot_speaking:
+                await self.trigger_user_turn_started()
+                return ProcessFrameResult.STOP
+            self._cancel_long()
+            self._long = asyncio.create_task(self._talked_long())
+        elif isinstance(frame, VADUserStoppedSpeakingFrame):
+            self._cancel_long()
+        elif isinstance(frame, TranscriptionFrame) and self._bot_speaking and frame.text.strip():
+            # Heard has already dropped backchannels: anything else said over the voice is a turn.
+            await self.trigger_user_turn_started()
+            return ProcessFrameResult.STOP
+        return ProcessFrameResult.CONTINUE
+
+
 class Heard(FrameProcessor):
-    """Passes on each stretch Whisper transcribes as you talk, for the call's caption."""
+    """Between hearing and turn taking: passes on each stretch transcribed, for the phone, and drops
+    a backchannel said over the agent's voice ("mm-hm" while it talks), which isn't a turn and
+    shouldn't open the next one either."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._bot_speaking = False
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
-        if isinstance(frame, TranscriptionFrame) and frame.text:
+        if isinstance(frame, BotStartedSpeakingFrame):
+            self._bot_speaking = True
+        elif isinstance(frame, BotStoppedSpeakingFrame):
+            self._bot_speaking = False
+        elif isinstance(frame, TranscriptionFrame) and frame.text:
+            if self._bot_speaking and BACKCHANNEL.match(frame.text):
+                logger.debug(f"Backchannel over the voice: {frame.text!r}")
+                return
             await self.push_frame(OutputTransportMessageUrgentFrame(message={"type": "heard", "text": frame.text}))
         await self.push_frame(frame, direction)
 
@@ -383,7 +462,12 @@ async def run_call(connection, voice: str):
     # or are only pausing. A turn that ends with nothing heard is left alone.
     user, _assistant = LLMContextAggregatorPair(
         context,
-        user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer(), empty_user_turn=None),
+        user_params=LLMUserAggregatorParams(
+            vad_analyzer=SileroVADAnalyzer(),
+            empty_user_turn=None,
+            # BargeIn, then (as by default) any transcript outside a turn starts one.
+            user_turn_strategies=UserTurnStrategies(start=[BargeIn(), TranscriptionUserTurnStartStrategy()]),
+        ),
     )
     bridge = Bridge(context, tts)
     pipeline = Pipeline([transport.input(), stt, Heard(), user, bridge, tts, transport.output()])
@@ -477,8 +561,18 @@ def main():
     app.on_startup.append(warm)
     # Either way, exit at once rather than wait on a model still loading in its thread (a port
     # already taken would otherwise leave this process hanging, never answering).
+    # Stopped (the control centre sends SIGTERM): go at once. aiohttp's graceful shutdown can wait
+    # forever on a call's pipeline or a model loading in its thread, holding the port.
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+    signal.signal(signal.SIGINT, lambda *_: os._exit(0))
     try:
-        web.run_app(app, host="127.0.0.1", port=args.port, print=lambda *_: logger.info(f"Call engine on {args.port}"))
+        web.run_app(
+            app,
+            host="127.0.0.1",
+            port=args.port,
+            handle_signals=False,
+            print=lambda *_: logger.info(f"Call engine on {args.port}"),
+        )
     except BaseException as err:
         logger.error(f"Call engine stopped: {err!r}")
         os._exit(1)

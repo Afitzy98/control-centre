@@ -3721,6 +3721,37 @@ details.thinking[open] .thinking-chev {
   border-radius: 50%;
 }
 
+/* The agent working on a reply: a ring pulses out from the circle until it speaks. */
+.call-orb-wrap {
+  position: relative;
+}
+
+.call-ring {
+  position: absolute;
+  inset: -12px;
+  border: 2px solid var(--cyan);
+  border-radius: 50%;
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .call-ring {
+    animation: call-ring 1.4s ease-out infinite;
+  }
+}
+
+@keyframes call-ring {
+  from {
+    transform: scale(0.94);
+    opacity: 0.85;
+  }
+  to {
+    transform: scale(1.4);
+    opacity: 0;
+  }
+}
+
 .call.is-speaking .call-orb,
 .call.hears-you .call-orb {
   box-shadow: 0 0 0 calc(8px + var(--level) * 30px) var(--accent-soft), var(--glow);

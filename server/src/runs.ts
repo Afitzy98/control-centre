@@ -83,6 +83,8 @@ export interface MessageOptions {
   effort?: EffortLevel | null;
   /** Said aloud on a voice call: the agent is told to answer as it would on the phone. */
   voice?: boolean;
+  /** On a call, what the agent's voice was saying when this message cut it off: it's told so. */
+  cutOff?: string;
   /** Images attached to the message: upload ids. */
   images?: string[];
 }
@@ -125,18 +127,23 @@ interface QueuedMessage {
 const VOICE_NOTE = [
   '<voice-call>',
   'The user is on a voice call with you from the control centre. They said this aloud, through speech-to-text, so expect',
-  'misheard words. Your text replies are read aloud to them. Talk the way you would on a phone call: short, natural spoken',
-  'sentences, a few at a time. No markdown, headings, lists, tables, code or file paths unless they ask, and no written',
-  'summary at the end; say what you did in a sentence or two. When you need information from them, ask one question at a',
-  'time and wait for the answer. Before a long piece of work, say in a sentence what you are about to do.',
-  'Sound like a person: warm and relaxed, everyday words and contractions, mostly one to three short sentences.',
-  'Start with the answer, not a preamble.',
-  'Before you use any tool, first say a few words out loud, like "Sure, let me check.", so there is no silence while you work.',
-  'Small talk needs no deep thinking: answer at once. Think properly when there is real work.',
+  'misheard words: go with the likely meaning, and ask only if you really can\'t tell. Your text replies are read aloud',
+  'to them. Talk the way a friend who knows the work would on the phone: warm, relaxed, everyday words and contractions,',
+  'mostly one to three short sentences. React to what they said the way a person would, then answer. Start with the',
+  'answer, not a preamble, and vary how you open: the call already says a quick "okay" for you if you take a moment,',
+  'so don\'t start every reply with "Sure" or "Okay". No markdown, headings, lists, tables, code or file paths unless',
+  'they ask, and no written summary at the end; say what you did in a sentence or two. Round numbers and say them the',
+  'way people do. When you need information from them, ask one question at a time and wait for the answer. Before a',
+  'long piece of work, say in a sentence what you are about to do. Before you use any tool, first say a few words out',
+  'loud, like "Let me check.", so there is no silence while you work. Small talk needs no deep thinking: answer at',
+  'once. Think properly when there is real work.',
   '</voice-call>',
 ].join(' ');
 
-const forAgent = (text: string, voice?: boolean) => (voice ? `${VOICE_NOTE}\n\n${text}` : text);
+const forAgent = (text: string, voice?: boolean, cutOff?: string) =>
+  voice
+    ? `${VOICE_NOTE}${cutOff ? `\n\n<cut-off>They talked over you while you were saying: "${cutOff}" They didn't hear the rest of your reply; if it mattered, work it in briefly.</cut-off>` : ''}\n\n${text}`
+    : text;
 
 /**
  * A run's prompt stream. The SDK pulls from it for the whole run; it ends when closed, which
@@ -826,7 +833,7 @@ export class RunManager {
   private deliver(run: ActiveRun): void {
     if (run.input.closed || run.stopping) return;
     for (const message of run.queued.splice(0)) {
-      run.input.push(message.uuid, forAgent(message.text, message.opts.voice), message.opts.images);
+      run.input.push(message.uuid, forAgent(message.text, message.opts.voice, message.opts.cutOff), message.opts.images);
       this.emit(run, 'user_message_delivered', { eventId: message.eventId });
     }
   }

@@ -240,7 +240,7 @@ app.post('/api/chats/:id/messages', (req, res) => {
   if (!chatRuns.length) return void res.status(404).json({ error: 'Chat not found' });
   const project = getProject(chatRuns[0].project_id);
   if (!project) throw new ValidationError('Project not found');
-  const { text, profile, model, effort, voice, images } = req.body ?? {};
+  const { text, profile, model, effort, voice, cutOff, images } = req.body ?? {};
   if (profile !== undefined && !PROFILES.includes(profile)) throw new ValidationError('Unknown profile');
   if (effort !== undefined && effort !== null && effort !== '' && !EFFORTS.includes(effort)) {
     throw new ValidationError('Unknown effort level');
@@ -250,6 +250,7 @@ app.post('/api/chats/:id/messages', (req, res) => {
     model: typeof model === 'string' ? model : undefined,
     effort: effort === undefined ? undefined : effort || null,
     voice: voice === true,
+    cutOff: voice === true && typeof cutOff === 'string' && cutOff.trim() ? cutOff.trim().slice(0, 400) : undefined,
     images: checkImages(images),
   });
   res.status(201).json(result.run ? { run: result.run } : { queued: true, eventId: result.eventId });

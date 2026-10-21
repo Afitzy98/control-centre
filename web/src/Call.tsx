@@ -82,7 +82,8 @@ export interface CallProps {
   /** The chat the call is in, once there is one: the server keeps its agent ready while the call is on. */
   chatId?: string;
   /** Sends what you said. Resolves once it's accepted. */
-  onSend: (text: string) => Promise<void>;
+  /** cutOff: on a call, the sentence the agent's voice was saying when you talked over it. */
+  onSend: (text: string, cutOff?: string) => Promise<void>;
   onEnd: () => void;
 }
 

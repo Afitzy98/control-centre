@@ -332,8 +332,8 @@ export function ChatPage({ id }: { id: string }) {
           base={base}
           carried={carried}
           title={title}
-          onSend={async (text) => {
-            await api(`/chats/${id}/messages`, { body: { text, voice: true } });
+          onSend={async (text, cutOff) => {
+            await api(`/chats/${id}/messages`, { body: { text, voice: true, cutOff } });
             follow();
           }}
           onEnd={() => setCalling(false)}

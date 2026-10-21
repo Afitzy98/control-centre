@@ -111,9 +111,11 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
     yield toolResult(id, output);
     for (const said of await boundary(id)) {
       // What a call adds for the agent isn't part of what was said.
-      const text = said.replace(/^<voice-call>.*?<\/voice-call>\s*/s, '');
+      const text = said.replace(/^<voice-call>.*?<\/voice-call>\s*(?:<cut-off>.*?<\/cut-off>\s*)?/s, '');
       heard.push(text);
-      yield* say(`Noted, you said: “${text}”. I'll take that into account as I go.`);
+      // Told it was talked over (a call's cut-off note), it says so, as the real agent might.
+      const cut = /<cut-off>/.test(said) ? 'Sorry, go ahead. ' : '';
+      yield* say(`${cut}Noted, you said: “${text}”. I'll take that into account as I go.`);
     }
   }
 
@@ -196,7 +198,7 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
         prompt = await nextPrompt();
         continue;
       }
-      const voice = /^<voice-call>.*?<\/voice-call>\s*/s.exec(prompt);
+      const voice = /^<voice-call>.*?<\/voice-call>\s*(?:<cut-off>.*?<\/cut-off>\s*)?/s.exec(prompt);
       const summary = yield* voice ? voiceTurn(prompt.slice(voice[0].length)) : turn === 1 ? firstTurn(prompt) : laterTurn(prompt);
       if (interrupted) return;
       const step = Number(process.env.FAKE_AGENT_CONTEXT_STEP ?? 0.2) * WINDOW;

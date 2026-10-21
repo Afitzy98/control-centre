@@ -37,10 +37,9 @@ export function EngineCallScreen({
   // You're talking (the Mac hears speech), and the agent's voice is playing.
   const [talking, setTalking] = useState(false);
   const [speaking, setSpeaking] = useState(false);
-  // A carried call has just sent its first message: wait for the agent before it's your turn.
-  const [sending, setSending] = useState(carried);
-  const [heard, setHeard] = useState('');
-  const [said, setSaid] = useState('');
+  // Your turn has gone to the agent and it hasn't spoken yet (a carried call has just sent its
+  // first message). The circle's ring pulses meanwhile, rather than the call changing state.
+  const [responding, setResponding] = useState(carried);
   const [error, setError] = useState<string | null>(null);
   const [startedAt] = useState(Date.now);
   const [now, setNow] = useState(Date.now);
@@ -65,14 +64,19 @@ export function EngineCallScreen({
   const settled = useRef(new Set<string>());
   // Lines the agent wrote while you were talking: said once you've finished.
   const held = useRef<string[]>([]);
-  // Your words so far this turn, and whether the last turn has been sent (so new words start afresh).
-  const turnSent = useRef(true);
   // When the agent's voice was last given something to say, and the filler said last.
   const lastSay = useRef(0);
   const lastFiller = useRef('');
   // One "okay" per wait: none again until the agent has said something.
   const fillerTimer = useRef(0);
   const filled = useRef(false);
+  // The sentence the agent's voice is on, and the one it was on when you last cut it off (the
+  // agent is told, so it knows what you didn't hear).
+  // (Each sentence's "saying" comes just before the last one's bot-stopped, so the sentence is kept
+  // and whether the voice is on is tracked apart.)
+  const saying = useRef('');
+  const voiceOn = useRef(false);
+  const cutOff = useRef('');
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -162,29 +166,27 @@ export function EngineCallScreen({
         // A pause, not necessarily the end of your turn: anything the agent wrote meanwhile can be said.
         if (!latest.current.pending) release();
         break;
-      case 'heard':
-        setHeard((before) => (turnSent.current ? m.text : `${before} ${m.text}`.trim()));
-        turnSent.current = false;
-        break;
       case 'turn':
-        turnSent.current = true;
-        setHeard(m.text);
         void finish(m.text);
+        break;
+      case 'saying':
+        saying.current = m.text;
         break;
       case 'interrupted':
         // You talked over the agent: the rest of what it was saying is dropped.
+        if (voiceOn.current && saying.current) cutOff.current = saying.current;
         block.current.skip = true;
         held.current = [];
         setSpeaking(false);
         break;
       case 'bot-started':
         setSpeaking(true);
+        voiceOn.current = true;
+        setResponding(false);
         break;
       case 'bot-stopped':
         setSpeaking(false);
-        break;
-      case 'saying':
-        setSaid(m.text);
+        voiceOn.current = false;
         break;
     }
   }
@@ -242,13 +244,18 @@ export function EngineCallScreen({
     }
   }, [events, drafts]);
 
-  // Once a message is in, wait for the agent to pick it up.
+  // Responding lasts until the agent speaks (above), or its turn ends without a word, or a minute
+  // passes with nothing (the message never got to it).
+  const wasActive = useRef(active);
   useEffect(() => {
-    if (!sending) return;
-    if (active) return void setSending(false);
-    const t = setTimeout(() => setSending(false), 8000);
+    if (responding && wasActive.current && !active) setResponding(false);
+    wasActive.current = active;
+  }, [active, responding]);
+  useEffect(() => {
+    if (!responding) return;
+    const t = setTimeout(() => setResponding(false), 60_000);
     return () => clearTimeout(t);
-  }, [sending, active]);
+  }, [responding]);
 
   // The circle follows whoever is talking: the agent's voice while it speaks, yours otherwise.
   useEffect(() => {
@@ -276,7 +283,6 @@ export function EngineCallScreen({
   }, [speaking, muted, connected]);
 
   async function finish(words: string) {
-    setSaid('');
     const asking = latest.current.pending;
     if (asking) {
       const yes = YES.test(words) && words.split(/\s+/).length <= 6;
@@ -291,7 +297,7 @@ export function EngineCallScreen({
       }
       return;
     }
-    setSending(true);
+    setResponding(true);
     // The agent takes a moment to start: rather than dead air, a short "okay", as a person would.
     const sentAt = Date.now();
     clearTimeout(fillerTimer.current);
@@ -302,10 +308,12 @@ export function EngineCallScreen({
       filled.current = true;
       call.current?.say(lastFiller.current);
     }, FILLER_MS);
+    const cut = cutOff.current || undefined;
+    cutOff.current = '';
     try {
-      await latest.current.onSend(words);
+      await latest.current.onSend(words, cut);
     } catch (e) {
-      setSending(false);
+      setResponding(false);
       say(`That didn’t send. ${(e as Error).message}`);
     }
   }
@@ -328,6 +336,7 @@ export function EngineCallScreen({
   function tapOrb() {
     if (muted) return setMute(false);
     if (speaking) {
+      if (saying.current) cutOff.current = saying.current;
       call.current?.stop();
       block.current.skip = true;
       held.current = [];
@@ -340,60 +349,31 @@ export function EngineCallScreen({
     onEnd();
   }
 
+  // The call is just the circle, moving with whoever is talking, and a ring pulsing round it while
+  // the agent works on a reply. No words on screen: it doesn't announce that it's listening (it
+  // always is), and captions couldn't keep up with speech anyway.
   const phase: Phase = muted
     ? 'muted'
-    : speaking
-      ? 'speaking'
-      : talking
-        ? 'listening'
-        : !connected || sending
-          ? 'sending'
-          : pending
-            ? 'approval'
-            : active
-              ? 'thinking'
-              : 'listening';
-
-  const caption =
-    phase === 'listening' || phase === 'approval'
-      ? heard && !turnSent.current
-        ? heard
-        : talking
-          ? 'Listening…'
-          : phase === 'approval'
-            ? 'Say yes or no, or use the buttons.'
-            : 'Go ahead, I’m listening.'
-      : phase === 'sending'
-        ? connected
-          ? heard
-          : 'Connecting…'
-        : phase === 'speaking'
-          ? said
-          : phase === 'thinking'
-            ? 'Working on it…'
-            : 'Your mic is off. Tap the circle to talk.';
-
-  const hint =
-    phase === 'listening'
-      ? talking
-        ? 'I’ll answer when you’ve finished'
-        : 'Talk when you’re ready'
-      : phase === 'speaking'
-        ? 'Talk, or tap the circle, to interrupt'
-        : phase === 'thinking'
-          ? 'Talk any time to add something'
-          : '';
+    : !connected
+      ? 'sending'
+      : speaking
+        ? 'speaking'
+        : pending && !talking
+          ? 'approval'
+          : 'listening';
+  const working = connected && !muted && !speaking && !talking && (responding || active);
+  const label = muted ? 'Muted' : !connected ? 'Connecting' : phase === 'approval' ? PHASE_LABEL.approval : 'On call';
 
   const seconds = Math.max(0, Math.round((now - startedAt) / 1000));
   const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   const bars = phase === 'speaking' || phase === 'listening' || phase === 'approval';
 
   return (
-    <section className={`call is-${phase} ${bars && phase !== 'speaking' ? 'hears-you' : ''}`} role="dialog" aria-modal="true" aria-label="Voice call">
+    <section className={`call is-${phase} ${bars && phase !== 'speaking' ? 'hears-you' : ''} ${working ? 'is-working' : ''}`} role="dialog" aria-modal="true" aria-label="Voice call">
       <header className="call-top">
         {title && <p className="call-title one-line">{title}</p>}
         <p className="call-status">
-          <span className="call-phase">{connected ? PHASE_LABEL[phase] : 'Connecting'}</span> · <span className="call-clock">{clock}</span>
+          <span className="call-phase">{label}</span> · <span className="call-clock">{clock}</span>
         </p>
         {voices && voices.length > 0 && (
           <SelectPill
@@ -409,8 +389,9 @@ export function EngineCallScreen({
 
       <div className="call-center">
         <div className="call-orb-wrap" ref={orbRef}>
-          <button type="button" className="call-orb" ref={syncAnimations} key={phase} onClick={tapOrb} aria-label={hint || PHASE_LABEL[phase]}>
-            {phase === 'thinking' || phase === 'sending' ? (
+          {working && <span className="call-ring" ref={syncAnimations} aria-hidden />}
+          <button type="button" className="call-orb" ref={syncAnimations} key={phase} onClick={tapOrb} aria-label={speaking ? 'Stop talking' : muted ? 'Unmute' : working ? 'Working on a reply' : label}>
+            {phase === 'sending' ? (
               <Dots />
             ) : bars ? (
               // The middle bar is the voice now; the outer ones follow a beat behind.
@@ -428,9 +409,6 @@ export function EngineCallScreen({
             )}
           </button>
         </div>
-        <p className={`call-caption ${heard && (phase === 'listening' || phase === 'approval' || phase === 'sending') ? 'is-you' : ''}`} aria-live="polite">
-          {caption}
-        </p>
       </div>
 
       {error && (
@@ -440,7 +418,6 @@ export function EngineCallScreen({
       )}
       {pending && <CallApproval key={pending.approval.approvalId} pending={pending} base={base} />}
 
-      <p className="call-hint">{hint || ' '}</p>
       <div className="call-row">
         <button type="button" className={`call-btn ${muted ? 'on' : ''}`} onClick={() => setMute(!muted)} aria-pressed={muted} aria-label={muted ? 'Unmute' : 'Mute'}>
           {muted ? <MicOff size={26} /> : <Mic size={26} />}
