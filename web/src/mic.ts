@@ -4,7 +4,7 @@
 
 const RATE = 16000;
 /** A pause this long after speech ends your turn. */
-const END_SILENCE_MS = 800;
+const END_SILENCE_MS = 1600;
 /** Speech this long (and loud enough) starts a turn; shorter is a click or a bump. */
 const START_MS = 120;
 /** Kept from just before speech was noticed, so the first syllable isn't clipped. */
