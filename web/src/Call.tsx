@@ -584,7 +584,10 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
         : listening
           ? pending
             ? 'approval'
-            : 'listening'
+            : // The mic stays open while the agent works: it's still working until you start talking.
+              active && !talking
+              ? 'thinking'
+              : 'listening'
           : active
             ? 'thinking'
             : 'listening';
@@ -606,14 +609,16 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
       : phase === 'speaking'
         ? 'Tap the circle to interrupt'
         : phase === 'thinking'
-          ? 'Tap the circle to add something'
+          ? whisper
+            ? 'Talk any time to add something'
+            : 'Tap the circle to add something'
           : '';
 
   const seconds = Math.max(0, Math.round((now - startedAt) / 1000));
   const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
   return (
-    <section className={`call is-${phase} ${whisper && listening ? 'hears-you' : ''}`} role="dialog" aria-modal="true" aria-label="Voice call">
+    <section className={`call is-${phase} ${whisper && listening && (phase === 'listening' || phase === 'approval') ? 'hears-you' : ''}`} role="dialog" aria-modal="true" aria-label="Voice call">
       <header className="call-top">
         {title && <p className="call-title one-line">{title}</p>}
         <p className="call-status">
@@ -638,7 +643,7 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
           <button type="button" className="call-orb" ref={syncAnimations} key={phase} onClick={tapOrb} aria-label={hint || PHASE_LABEL[phase]}>
             {phase === 'thinking' || phase === 'sending' ? (
               <Dots />
-            ) : phase === 'speaking' || (whisper && listening && phase !== 'muted') ? (
+            ) : phase === 'speaking' || (whisper && listening && (phase === 'listening' || phase === 'approval')) ? (
               // The middle bar is the voice now; the outer ones follow a beat behind.
               <span className="call-bars" aria-hidden>
                 <i style={{ ['--b' as string]: 'var(--l3)' }} />

@@ -108,7 +108,7 @@ export async function listen({
     const rms = Math.sqrt(sum / input.length);
     level = Math.min(1, rms / 0.08);
     if (!started) floor = floor * 0.95 + Math.min(rms, 0.05) * 0.05;
-    const loud = rms > Math.max(strict?.() && !started ? 0.03 : 0.012, floor * 3);
+    const loud = rms > Math.max(strict?.() && !started ? 0.022 : 0.012, floor * 3);
 
     // Down to 16 kHz by averaging: plenty for speech, and a third of the upload.
     const out = new Float32Array(Math.floor(input.length / step));
@@ -124,7 +124,7 @@ export async function listen({
       preroll.push(out);
       while (preroll.length * frameMs > PREROLL_MS) preroll.shift();
       loudMs = loud ? loudMs + frameMs : 0;
-      if (loudMs >= (strict?.() ? START_MS * 3 : START_MS)) {
+      if (loudMs >= (strict?.() ? START_MS * 2 : START_MS)) {
         started = true;
         chunks.push(...preroll);
         preroll = [];
