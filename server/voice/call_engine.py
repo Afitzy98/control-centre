@@ -329,6 +329,15 @@ BACKCHANNEL = re.compile(
     r"got it|i see|true|exactly|totally|alright|all right|fine|perfect|wow|haha|ha)[\s.,!?…-]*)+$",
     re.I,
 )
+# What speech-to-text makes of a loud or odd "mm-hm": one short word of just these sounds ("Mahan",
+# "Mhmm", "Ahah"), but not "nah" or "na", which disagree.
+MUMBLE = re.compile(r"^\s*(?!na+h?\b)[mhaun]{2,6}[\s.,!?…-]*$", re.I)
+
+
+def backchannel(text: str) -> bool:
+    return bool(BACKCHANNEL.match(text) or MUMBLE.match(text))
+
+
 # Talking over the voice for this long is a turn, backchannel or not: someone with something to say.
 BARGE_IN_SECS = 1.0
 
@@ -397,7 +406,7 @@ class Heard(FrameProcessor):
         elif isinstance(frame, BotStoppedSpeakingFrame):
             self._bot_speaking = False
         elif isinstance(frame, TranscriptionFrame) and frame.text:
-            if self._bot_speaking and BACKCHANNEL.match(frame.text):
+            if self._bot_speaking and backchannel(frame.text):
                 logger.debug(f"Backchannel over the voice: {frame.text!r}")
                 return
             await self.push_frame(OutputTransportMessageUrgentFrame(message={"type": "heard", "text": frame.text}))
