@@ -22,6 +22,7 @@ import {
   updateProject,
 } from './projects.js';
 import { CHAT_PAGE_RUNS, RunManager, type ApprovalDecision, type ChatEvent, type RunEvent, type TransientEvent } from './runs.js';
+import { engineAvailable, offerCall, touchEngine, warmEngine } from './callengine.js';
 import { sttAvailable, transcribe, warmStt } from './stt.js';
 import { synthesize, voiceEngine, voiceReady, VOICES, warm } from './tts.js';
 import { checkImages, IMAGE_TYPES, saveUpload, uploadFile } from './uploads.js';
@@ -383,7 +384,8 @@ app.get('/api/uploads/:id', (req, res) => {
 
 app.get('/api/voices', (_req, res) => {
   // stt: whether calls can send their audio here for Whisper, rather than use the browser's recognizer.
-  res.json({ voices: VOICES, ready: voiceReady(), engine: voiceEngine(), stt: sttAvailable() });
+  // callEngine: whether a call can run through the call engine (WebRTC, Pipecat) instead.
+  res.json({ voices: VOICES, ready: voiceReady(), engine: voiceEngine(), stt: sttAvailable(), callEngine: engineAvailable() });
 });
 
 // A call is starting: load the voice model now, so the first reply isn't kept waiting.
@@ -395,8 +397,28 @@ app.post('/api/voices/warm', (_req, res) => {
 
 // A call is on in this chat (sent every 20 s), or has ended: its run stays open between turns while it's on.
 app.post('/api/chats/:id/call', (req, res) => {
-  runs.markCall(req.params.id, req.body?.on !== false);
+  const on = req.body?.on !== false;
+  runs.markCall(req.params.id, on);
+  if (on) touchEngine();
   res.json({ ok: true });
+});
+
+// A call through the call engine is starting: load it (and Whisper) now, before the phone connects.
+app.post('/api/call/warm', (_req, res) => {
+  if (!engineAvailable()) return void res.status(503).json({ error: 'The call engine isn’t set up on this Mac' });
+  warmEngine().catch((err) => console.error(`Call engine: ${err.message}`));
+  res.json({ ok: true });
+});
+
+// The phone's WebRTC offer for a call, passed to the call engine, which answers it.
+app.post('/api/call/offer', async (req, res) => {
+  const { sdp, type, voice } = req.body ?? {};
+  if (typeof sdp !== 'string' || type !== 'offer') throw new ValidationError('Send a WebRTC offer');
+  try {
+    res.json(await offerCall({ sdp, type, voice: typeof voice === 'string' ? voice : undefined }));
+  } catch (err) {
+    res.status(503).json({ error: (err as Error).message });
+  }
 });
 
 // Dictation is starting: load Whisper now, without the voice a call needs as well.

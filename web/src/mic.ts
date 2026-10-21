@@ -24,6 +24,9 @@ export function unlockMic(): void {
   void context.resume().catch(() => {});
 }
 
+/** The audio context unlocked by the tap that started the call (see unlockMic). */
+export const unlockedContext = (): AudioContext | null => context;
+
 export interface Turn {
   /** What was recorded, as a 16 kHz mono WAV. */
   wav: Blob;

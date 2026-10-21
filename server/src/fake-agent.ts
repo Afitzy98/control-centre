@@ -109,7 +109,9 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
     yield assistant([{ type: 'tool_use', id, name, input }]);
     await sleep(stepMs);
     yield toolResult(id, output);
-    for (const text of await boundary(id)) {
+    for (const said of await boundary(id)) {
+      // What a call adds for the agent isn't part of what was said.
+      const text = said.replace(/^<voice-call>.*?<\/voice-call>\s*/s, '');
       heard.push(text);
       yield* say(`Noted, you said: “${text}”. I'll take that into account as I go.`);
     }

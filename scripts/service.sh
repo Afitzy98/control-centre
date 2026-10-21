@@ -277,10 +277,12 @@ voice_setup() {
   command -v uv >/dev/null || brew install uv
   [[ -x "$venv/bin/python" ]] || uv venv -q --python 3.12 "$venv"
   VIRTUAL_ENV="$venv" uv pip install -q mlx-audio "misaki[en]"
+  # The call engine (server/voice/call_engine.py): WebRTC calls with real turn taking.
+  VIRTUAL_ENV="$venv" uv pip install -q "pipecat-ai[silero,webrtc,local-smart-turn-v3]" fastapi aiohttp
   echo "Loading Kokoro once (downloads its voices the first time)…"
   echo '{"id":1,"text":"Ready.","voice":"af_heart"}' |
     HF_HOME="$data/models/hf" VIRTUAL_ENV="$venv" PATH="$venv/bin:$PATH" "$venv/bin/python" "$APP_DIR/server/voice/kokoro_mlx.py" >/dev/null
-  echo "Voice is set up: calls hear you with Whisper and speak with Kokoro on the GPU."
+  echo "Voice is set up: calls connect over WebRTC to the call engine, which hears you with Whisper and speaks with Kokoro on the GPU."
 }
 
 say() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }

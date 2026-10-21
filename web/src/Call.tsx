@@ -18,6 +18,7 @@ import {
 } from './speech';
 import type { Approval } from './transcript';
 import type { ChatEvent } from './types';
+import { EngineCallScreen } from './EngineCall';
 import { UsagePills } from './Usage';
 import { describeTool, shortPath } from './util';
 
@@ -39,11 +40,11 @@ export function takeCall(chatId: string): boolean {
   return true;
 }
 
-const YES = /^(yes|yeah|yep|yup|sure|ok|okay|go ahead|do it|allow|approve|fine|go for it|please do|sounds good)\b/i;
-const NO = /^(no|nope|don['’]?t|do not|deny|stop|cancel|wait)\b/i;
+export const YES = /^(yes|yeah|yep|yup|sure|ok|okay|go ahead|do it|allow|approve|fine|go for it|please do|sounds good)\b/i;
+export const NO = /^(no|nope|don['’]?t|do not|deny|stop|cancel|wait)\b/i;
 
 /** The question the agent asks out loud when it needs your approval. */
-function askAloud(approval: Approval, base?: string): string {
+export function askAloud(approval: Approval, base?: string): string {
   const input = approval.input as Record<string, any>;
   const file = shortPath(input?.file_path ?? '', base).split('/').pop();
   switch (approval.toolName) {
@@ -67,7 +68,7 @@ export interface PendingApproval {
   approval: Approval;
 }
 
-interface Props {
+export interface CallProps {
   events: ChatEvent[];
   drafts: ReadonlyMap<string, Draft>;
   /** The agent is working in this chat. */
@@ -85,9 +86,9 @@ interface Props {
   onEnd: () => void;
 }
 
-type Phase = 'muted' | 'listening' | 'sending' | 'thinking' | 'speaking' | 'approval';
+export type Phase = 'muted' | 'listening' | 'sending' | 'thinking' | 'speaking' | 'approval';
 
-const PHASE_LABEL: Record<Phase, string> = {
+export const PHASE_LABEL: Record<Phase, string> = {
   muted: 'Muted',
   listening: 'Listening',
   sending: 'Sending',
@@ -96,13 +97,49 @@ const PHASE_LABEL: Record<Phase, string> = {
   approval: 'Needs your OK',
 };
 
+let engineCheck: Promise<boolean> | null = null;
+/** Whether calls go through the call engine on the Mac (WebRTC): it's set up there, and the browser can. */
+const hasEngine = () =>
+  (engineCheck ??= api<{ callEngine?: boolean }>('/voices').then(
+    (r) => Boolean(r.callEngine) && typeof RTCPeerConnection !== 'undefined' && !!navigator.mediaDevices?.getUserMedia,
+    () => false,
+  ));
+
 /**
- * A voice call with the agent, over the whole screen, like a phone call: no transcript, no tool
- * calls, just who's talking and what's being said. It listens until you pause,
- * sends what you said, reads the reply aloud as it's written, then listens again. Tap the circle
- * to send now, or to cut the agent off and talk. Approvals can be answered with a yes or a no.
+ * A voice call with the agent, over the whole screen. Through the call engine on the Mac when it's
+ * there (EngineCall: WebRTC, real turn taking and interruptions); otherwise, or if that can't
+ * connect, the phone listens and plays the replies itself (LegacyCall).
  */
-export function CallBar({ events, drafts, active, pending, base, carried = false, title, chatId, onSend, onEnd }: Props) {
+export function CallBar(props: CallProps) {
+  const [mode, setMode] = useState<'checking' | 'engine' | 'legacy'>('checking');
+  const [why, setWhy] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void hasEngine().then((ok) => live && setMode((m) => (m === 'checking' ? (ok ? 'engine' : 'legacy') : m)));
+    return () => void (live = false);
+  }, []);
+  if (mode === 'checking') return <section className="call is-sending" role="dialog" aria-modal="true" aria-label="Voice call" />;
+  if (mode === 'engine') {
+    return (
+      <EngineCallScreen
+        {...props}
+        onFallback={(reason) => {
+          setWhy(reason);
+          setMode('legacy');
+        }}
+      />
+    );
+  }
+  return <LegacyCall {...props} notice={why} />;
+}
+
+/**
+ * The call without the engine: no transcript, no tool calls, just who's talking and what's being
+ * said. It listens until you pause, sends what you said, reads the reply aloud as it's written,
+ * then listens again. Tap the circle to send now, or to cut the agent off and talk. Approvals can
+ * be answered with a yes or a no.
+ */
+function LegacyCall({ events, drafts, active, pending, base, carried = false, title, chatId, onSend, onEnd, notice }: CallProps & { notice?: string | null }) {
   const [muted, setMuted] = useState(false);
   const [listening, setListening] = useState(false);
   // A carried call has just sent its first message: wait for the agent before listening.
@@ -110,7 +147,7 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
   const [speaking, setSpeaking] = useState(false);
   const [heard, setHeard] = useState('');
   const [said, setSaid] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(notice ? `${notice}. Carrying on with the phone doing the listening.` : null);
   const [startedAt] = useState(Date.now);
   const [now, setNow] = useState(Date.now);
   const [voiceTip] = useState(onlyBasicVoices);
@@ -709,7 +746,7 @@ export function CallBar({ events, drafts, active, pending, base, carried = false
 }
 
 /** The agent's question, in a sentence, with the two answers: a yes or a no works aloud too. */
-function CallApproval({ pending, base }: { pending: PendingApproval; base?: string }) {
+export function CallApproval({ pending, base }: { pending: PendingApproval; base?: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function decide(decision: 'allow' | 'deny') {

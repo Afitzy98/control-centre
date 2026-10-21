@@ -103,6 +103,9 @@ function silence(): string {
 let player: HTMLAudioElement | null = null;
 
 /** Run inside the tap that starts a call: iOS only lets a page make sound once it has from a gesture. */
+/** The audio element unlocked by the tap that started the call: a call through the engine plays its stream here. */
+export const unlockedPlayer = (): HTMLAudioElement | null => player;
+
 export function unlockSpeech(): void {
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(' ');
