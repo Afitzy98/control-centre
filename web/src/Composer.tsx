@@ -1,27 +1,72 @@
 import { ArrowUp, AudioLines, ImagePlus, Mic, ShieldCheck, Square, X, Zap } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type Dispatch,
+  type DragEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  type SetStateAction,
+} from 'react';
+import { api } from './api';
 import { useAttachments } from './attachments';
 import { SelectPill, Spinner, syncAnimations } from './components';
 import { FAST_HINT, type Effort } from './models';
 import { ModelPicker } from './ModelPicker';
 import type { Profile } from './types';
 import { UsagePills } from './Usage';
-import { unlockMic } from './mic';
+import { listen, unlockMic, type Listening } from './mic';
 import { CAN_CALL, recognitionBlocked, recognitionError, SpeechRecognition, unlockSpeech } from './speech';
 import { PROFILE_LABEL, PROFILES } from './util';
 
 /** A physical keyboard (a Mac, not a phone): Enter sends there, and adds a line on a phone. */
 const hasKeyboard = () => window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
-/** Dictation into a text field: the live transcript is appended to what was there when it started. */
-function useDictation(text: string, setText: (text: string) => void) {
+/** Whether the Mac can transcribe with Whisper: asked once, then shared. */
+let whisperReady: Promise<boolean> | null = null;
+const checkWhisper = () =>
+  (whisperReady ??= api<{ stt?: boolean }>('/voices').then(
+    (r) => Boolean(r.stt) && !!navigator.mediaDevices?.getUserMedia,
+    () => false,
+  ));
+
+/** Adds dictated words after what's in the box, with a space between. */
+const join = (text: string, heard: string) => (text && !/\s$/.test(text) ? `${text} ${heard}` : text + heard);
+
+/**
+ * Dictation into a text field. With Whisper on the Mac (as calls use), the phone records and each
+ * stretch of speech, ended by a pause, is transcribed there and added to the box; tapping the mic
+ * again sends what's left. Without it, the browser's recognizer writes live as you talk.
+ */
+function useDictation(text: string, setText: Dispatch<SetStateAction<string>>) {
   const [listening, setListening] = useState(false);
+  const [transcribing, setTranscribing] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [whisper, setWhisper] = useState(false);
   const recRef = useRef<any>(null);
+  const mic = useRef<Listening | null>(null);
+  // Each dictation's number: results from one that's been dropped are ignored.
+  const session = useRef(0);
+  const keepGoing = useRef(false);
+
+  useEffect(() => {
+    let live = true;
+    void checkWhisper().then((ok) => live && setWhisper(ok));
+    return () => void (live = false);
+  }, []);
 
   // Fully stop: drop late results (so a sent message doesn't come back into the cleared box),
   // abort, and turn the mic off, so it never shows "Listening" beside an error.
   const stop = useCallback(() => {
+    session.current++;
+    keepGoing.current = false;
+    mic.current?.stop();
+    mic.current = null;
+    setTranscribing(0);
     const rec = recRef.current;
     recRef.current = null;
     setListening(false);
@@ -38,7 +83,65 @@ function useDictation(text: string, setText: (text: string) => void) {
 
   useEffect(() => stop, [stop]);
 
-  function start() {
+  async function transcribe(wav: Blob, id: number) {
+    setTranscribing((n) => n + 1);
+    try {
+      const res = await fetch('/api/transcribe', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? `Request failed (${res.status})`);
+      const heard = String(data.text ?? '').trim();
+      if (heard && session.current === id) setText((current) => join(current, heard));
+    } catch (e) {
+      if (session.current !== id) return;
+      stop();
+      // The Mac couldn't do it: the phone's own recognizer from now on.
+      whisperReady = Promise.resolve(false);
+      setWhisper(false);
+      setError(`Couldn’t transcribe that: ${(e as Error).message}. Dictation uses the phone’s recognizer now.`);
+    } finally {
+      if (session.current === id) setTranscribing((n) => Math.max(0, n - 1));
+    }
+  }
+
+  /** Records until you pause, sends that to Whisper, and listens again, until you tap the mic. */
+  function startWhisper() {
+    stop();
+    setError(null);
+    const id = session.current;
+    keepGoing.current = true;
+    unlockMic();
+    void api('/transcribe/warm', { method: 'POST' }).catch(() => {});
+    setListening(true);
+    const next = async () => {
+      try {
+        const m = await listen({
+          onTurn: (turn) => {
+            void transcribe(turn.wav, id);
+            if (keepGoing.current && session.current === id) void next();
+          },
+        });
+        if (session.current !== id || !keepGoing.current) return m.stop();
+        mic.current = m;
+      } catch {
+        if (session.current !== id) return;
+        stop();
+        setError('The microphone isn’t available. Allow it for this site in the browser’s settings.');
+      }
+    };
+    void next();
+  }
+
+  /** Tapped the mic while recording: send what's been said so far, then stop listening. */
+  function finishWhisper() {
+    keepGoing.current = false;
+    const m = mic.current;
+    mic.current = null;
+    m?.sendNow();
+    m?.stop();
+    setListening(false);
+  }
+
+  function startBrowser() {
     if (!SpeechRecognition) return;
     const blocked = recognitionBlocked();
     if (blocked) return void setError(blocked);
@@ -53,7 +156,7 @@ function useDictation(text: string, setText: (text: string) => void) {
       let heard = '';
       for (let i = 0; i < e.results.length; i++) heard += e.results[i][0].transcript;
       heard = heard.trim();
-      if (heard) setText(base && !/\s$/.test(base) ? `${base} ${heard}` : base + heard);
+      if (heard) setText(join(base, heard));
     };
     rec.onerror = (e: any) => {
       stop();
@@ -72,7 +175,18 @@ function useDictation(text: string, setText: (text: string) => void) {
     }
   }
 
-  return { supported: Boolean(SpeechRecognition), listening, error, start, stop, dismiss: () => setError(null) };
+  return {
+    supported: whisper || Boolean(SpeechRecognition),
+    listening,
+    /** Words recorded and on their way back from the Mac. */
+    transcribing: transcribing > 0,
+    error,
+    start: whisper ? startWhisper : startBrowser,
+    /** The mic button while listening: Whisper sends what's been said; the browser's recognizer just stops. */
+    finish: whisper ? finishWhisper : stop,
+    stop,
+    dismiss: () => setError(null),
+  };
 }
 
 // Unsent text is kept in this browser per chat, so leaving a chat doesn't lose it. Storage can be
@@ -147,7 +261,8 @@ export function Composer({
   const dictation = useDictation(prompt, setPrompt);
   const attachments = useAttachments();
   const fileRef = useRef<HTMLInputElement>(null);
-  const canSend = (!!prompt.trim() || attachments.ids.length > 0) && !attachments.uploading;
+  // Not while dictated words are still on their way back: they'd miss the message.
+  const canSend = (!!prompt.trim() || attachments.ids.length > 0) && !attachments.uploading && !dictation.transcribing;
   const micRef = useRef<HTMLButtonElement>(null);
   // The listening pulse keeps the same beat as every other animation on the page.
   useEffect(() => syncAnimations(micRef.current), [dictation.listening]);
@@ -204,7 +319,9 @@ export function Composer({
   const keys = keyboard ? '. Enter to send, Shift+Enter for a new line' : '';
   const hint = dictation.listening
     ? 'Listening…'
-    : stopping
+    : dictation.transcribing
+      ? 'Writing down what you said…'
+      : stopping
       ? 'Stopping…'
       : working
         ? placeholder
@@ -315,11 +432,11 @@ export function Composer({
             type="button"
             ref={micRef}
             className={`mic ${dictation.listening ? 'listening' : ''}`}
-            onClick={dictation.listening ? dictation.stop : dictation.start}
-            aria-label={dictation.listening ? 'Stop dictation' : 'Start dictation'}
+            onClick={dictation.listening ? dictation.finish : dictation.start}
+            aria-label={dictation.listening ? 'Stop dictation' : dictation.transcribing ? 'Writing down what you said' : 'Start dictation'}
             aria-pressed={dictation.listening}
           >
-            <Mic size={20} strokeWidth={2.2} />
+            {dictation.transcribing && !dictation.listening ? <Spinner size={18} /> : <Mic size={20} strokeWidth={2.2} />}
           </button>
         )}
         {working && (

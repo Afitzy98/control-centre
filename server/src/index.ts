@@ -401,7 +401,13 @@ app.post('/api/chats/:id/call', (req, res) => {
   res.json({ ok: true });
 });
 
-// What you said on a call: a 16 kHz mono WAV in, the words out.
+// Dictation is starting: load Whisper now, without the voice a call needs as well.
+app.post('/api/transcribe/warm', (_req, res) => {
+  if (sttAvailable()) warmStt().catch((err) => console.error(`Whisper: ${err.message}`));
+  res.json({ ok: sttAvailable() });
+});
+
+// What you said on a call or dictated: a 16 kHz mono WAV in, the words out.
 app.post('/api/transcribe', express.raw({ type: 'audio/wav', limit: '4mb' }), async (req, res) => {
   if (!Buffer.isBuffer(req.body) || req.body.length < 44) throw new ValidationError('Send the recording as a WAV');
   try {
