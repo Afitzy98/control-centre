@@ -37,6 +37,8 @@ export interface Listening {
   speaking(): boolean;
   /** End the turn now and send what's been heard, if anything. */
   sendNow(): void;
+  /** What's been heard of this turn so far, as a WAV, for a live preview; null before speech starts. */
+  snapshot(): Turn | null;
   /** Stop listening, dropping anything not yet sent, and let the mic go. */
   stop(): void;
 }
@@ -144,6 +146,7 @@ export async function listen({
     level: () => (stopped ? 0 : level),
     speaking: () => started && !stopped,
     sendNow: finish,
+    snapshot: () => (started && !stopped && chunks.length ? { wav: toWav(chunks), ms: totalMs } : null),
     stop,
   };
 }

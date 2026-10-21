@@ -2989,6 +2989,27 @@ details.thinking[open] .thinking-chev {
   overflow-wrap: anywhere;
 }
 
+/* Dictation: what you're saying, as heard so far, until the final words land in the box. */
+.dictation-live {
+  margin: 0 6px 2px;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--cyan);
+  color: var(--text-2);
+  font-size: 15px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.dictation-label {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--cyan);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
 /* Images waiting to go with the message: thumbnails above the box, each with a remove button. */
 .attachments {
   display: flex;

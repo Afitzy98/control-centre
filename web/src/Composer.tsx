@@ -37,10 +37,16 @@ const checkWhisper = () =>
 /** Adds dictated words after what's in the box, with a space between. */
 const join = (text: string, heard: string) => (text && !/\s$/.test(text) ? `${text} ${heard}` : text + heard);
 
+/** How often a live preview of what you're saying can be asked for, and how much new speech it needs. */
+const PREVIEW_EVERY_MS = 250;
+const PREVIEW_STEP_MS = 600;
+
 /**
  * Dictation into a text field. With Whisper on the Mac (as calls use), the phone records and each
  * stretch of speech, ended by a pause, is transcribed there and added to the box; tapping the mic
- * again sends what's left. Without it, the browser's recognizer writes live as you talk.
+ * again sends what's left. While you talk, the stretch so far is transcribed about once a second
+ * for a live preview, which the final words replace. Without Whisper, the browser's recognizer
+ * writes live as you talk.
  */
 function useDictation(text: string, setText: Dispatch<SetStateAction<string>>) {
   const [listening, setListening] = useState(false);
@@ -52,6 +58,11 @@ function useDictation(text: string, setText: Dispatch<SetStateAction<string>>) {
   // Each dictation's number: results from one that's been dropped are ignored.
   const session = useRef(0);
   const keepGoing = useRef(false);
+  // Each stretch of speech is numbered: the preview shows the latest one until its final words land.
+  const stretch = useRef(0);
+  const finished = useRef(new Set<number>());
+  const finals = useRef(0);
+  const [preview, setPreview] = useState<{ stretch: number; text: string } | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -67,6 +78,8 @@ function useDictation(text: string, setText: Dispatch<SetStateAction<string>>) {
     mic.current?.stop();
     mic.current = null;
     setTranscribing(0);
+    finals.current = 0;
+    setPreview(null);
     const rec = recRef.current;
     recRef.current = null;
     setListening(false);
@@ -83,14 +96,22 @@ function useDictation(text: string, setText: Dispatch<SetStateAction<string>>) {
 
   useEffect(() => stop, [stop]);
 
-  async function transcribe(wav: Blob, id: number) {
+  const toText = async (wav: Blob) => {
+    const res = await fetch('/api/transcribe', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error ?? `Request failed (${res.status})`);
+    return String(data.text ?? '').trim();
+  };
+
+  async function transcribe(wav: Blob, id: number, part: number) {
     setTranscribing((n) => n + 1);
+    finals.current++;
     try {
-      const res = await fetch('/api/transcribe', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? `Request failed (${res.status})`);
-      const heard = String(data.text ?? '').trim();
-      if (heard && session.current === id) setText((current) => join(current, heard));
+      const heard = await toText(wav);
+      if (session.current !== id) return;
+      finished.current.add(part);
+      if (heard) setText((current) => join(current, heard));
+      setPreview((p) => (p?.stretch === part ? null : p));
     } catch (e) {
       if (session.current !== id) return;
       stop();
@@ -99,9 +120,41 @@ function useDictation(text: string, setText: Dispatch<SetStateAction<string>>) {
       setWhisper(false);
       setError(`Couldn’t transcribe that: ${(e as Error).message}. Dictation uses the phone’s recognizer now.`);
     } finally {
-      if (session.current === id) setTranscribing((n) => Math.max(0, n - 1));
+      if (session.current === id) {
+        finals.current = Math.max(0, finals.current - 1);
+        setTranscribing((n) => Math.max(0, n - 1));
+      }
     }
   }
+
+  // While Whisper dictation listens: preview the stretch being spoken, one request at a time, and
+  // never ahead of final words still on their way (the Mac does one at a time).
+  useEffect(() => {
+    if (!listening || !whisper) return;
+    const id = session.current;
+    let busy = false;
+    let lastMs = 0;
+    let lastPart = 0;
+    const timer = setInterval(async () => {
+      const m = mic.current;
+      const part = stretch.current;
+      if (busy || finals.current > 0 || !m || finished.current.has(part)) return;
+      if (part !== lastPart) [lastPart, lastMs] = [part, 0];
+      const snap = m.snapshot();
+      if (!snap || snap.ms - lastMs < PREVIEW_STEP_MS) return;
+      busy = true;
+      lastMs = snap.ms;
+      try {
+        const heard = await toText(snap.wav);
+        if (session.current === id && heard && !finished.current.has(part)) setPreview({ stretch: part, text: heard });
+      } catch {
+        // only a preview: the final words will say if something's wrong
+      } finally {
+        busy = false;
+      }
+    }, PREVIEW_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [listening, whisper]);
 
   /** Records until you pause, sends that to Whisper, and listens again, until you tap the mic. */
   function startWhisper() {
@@ -113,10 +166,11 @@ function useDictation(text: string, setText: Dispatch<SetStateAction<string>>) {
     void api('/transcribe/warm', { method: 'POST' }).catch(() => {});
     setListening(true);
     const next = async () => {
+      const part = ++stretch.current;
       try {
         const m = await listen({
           onTurn: (turn) => {
-            void transcribe(turn.wav, id);
+            void transcribe(turn.wav, id, part);
             if (keepGoing.current && session.current === id) void next();
           },
         });
@@ -180,6 +234,8 @@ function useDictation(text: string, setText: Dispatch<SetStateAction<string>>) {
     listening,
     /** Words recorded and on their way back from the Mac. */
     transcribing: transcribing > 0,
+    /** What you're saying now, as heard so far: shown until its final words land in the box. */
+    preview: preview?.text ?? null,
     error,
     start: whisper ? startWhisper : startBrowser,
     /** The mic button while listening: Whisper sends what's been said; the browser's recognizer just stops. */
@@ -371,7 +427,13 @@ export function Composer({
           </button>
         </div>
       )}
-      {suggestions && !prompt && !attachments.items.length && (
+      {dictation.preview && (
+        <p className="dictation-live" aria-live="polite">
+          <span className="dictation-label">Hearing</span>
+          {dictation.preview}
+        </p>
+      )}
+      {suggestions && !prompt && !attachments.items.length && !dictation.listening && !dictation.preview && (
         <div className="chips">
           {suggestions.map((q) => (
             <button key={q} type="button" className="chip" onClick={() => setPrompt(q)}>
