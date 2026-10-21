@@ -1,6 +1,6 @@
 import { MessageSquare, Settings, SquarePen } from 'lucide-react';
 import { usePolled } from '../api';
-import { ChatTrail, Empty, Group, PageTitle, ProjectIcon, Skeleton } from '../components';
+import { ChatTrail, Empty, Group, PageTitle, ProjectIcon, Skeleton, Unread } from '../components';
 import { Crumb, TopBar } from '../shell';
 import type { Project } from '../types';
 import { PROFILE_LABEL, shortPath, timeAgo } from '../util';
@@ -86,6 +86,7 @@ export function ProjectPage({ id }: { id: string }) {
                 </p>
               </div>
               <div className="cell-trail">
+                <Unread count={c.unread} />
                 <ChatTrail status={c.status} />
               </div>
             </a>

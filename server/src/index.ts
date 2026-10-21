@@ -80,6 +80,7 @@ app.get('/api/projects', async (_req, res) => {
   for (const run of runs.list({ live: true, limit: 100 })) {
     if (live.get(run.project_id) !== 'waiting') live.set(run.project_id, run.status as 'running' | 'waiting');
   }
+  const unread = runs.unreadByProject();
   const projects = await Promise.all(
     listProjects().map(async (p) => ({
       ...p,
@@ -87,6 +88,7 @@ app.get('/api/projects', async (_req, res) => {
       status: await projectStatus(p.path),
       latestChat: runs.chats(p.id, 1)[0] ?? null,
       live: live.get(p.id) ?? null,
+      unread: unread.get(p.id) ?? 0,
     })),
   );
   res.json(projects);
@@ -199,6 +201,13 @@ app.get('/api/chats/:id', (req, res) => {
     context: runs.chatContext(req.params.id),
     autoCompactPercent: config.autoCompactPercent,
   });
+});
+
+// You've opened the chat: what finished in it so far is no longer unread.
+app.post('/api/chats/:id/seen', (req, res) => {
+  if (!runs.chatRuns(req.params.id).length) return void res.status(404).json({ error: 'Chat not found' });
+  runs.markSeen(req.params.id);
+  res.json({ ok: true });
 });
 
 // Earlier runs of a long chat, with all their events: the page before the run given.

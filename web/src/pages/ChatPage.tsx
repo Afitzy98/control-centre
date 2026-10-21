@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { api, usePolled } from '../api';
+import { api, refreshAll, usePolled } from '../api';
 import { ChevronRight } from 'lucide-react';
 import { Dots, Markdown, ProjectIcon, SelectPill, Skeleton } from '../components';
 import { CallBar, carryCall, takeCall } from '../Call';
@@ -212,6 +212,24 @@ export function ChatPage({ id }: { id: string }) {
       setLoadingEarlier(false);
     }
   }
+
+  // Looking at the chat reads it: on opening, when a run ends while it's open, and on coming back to the tab.
+  const ends = events.filter((e) => e.type === 'end').length;
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const mark = () => {
+      if (document.visibilityState !== 'visible') return;
+      clearTimeout(timer);
+      // Replaying the chat brings many ends at once: say it once they've arrived.
+      timer = setTimeout(() => api(`/chats/${id}/seen`, { method: 'POST' }).then(refreshAll, () => {}), 400);
+    };
+    mark();
+    document.addEventListener('visibilitychange', mark);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', mark);
+    };
+  }, [id, ends]);
 
   const { noteChat } = useShell();
   const models = useModels();

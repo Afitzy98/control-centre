@@ -55,6 +55,8 @@ export interface ChatSummary {
   turns: number;
   cost_usd: number | null;
   updated_at: number;
+  /** Runs that finished since you last opened the chat. */
+  unread: number;
 }
 
 export type ApprovalDecision = 'allow' | 'allow_session' | 'deny';
@@ -246,6 +248,13 @@ interface EventRow {
 /** How many of a chat's runs it opens with, and how many more each "show earlier" brings. */
 export const CHAT_PAGE_RUNS = 10;
 
+/**
+ * An unread run (aliased `r`): it finished, done or failed, after you last opened its chat. Runs
+ * you stopped, ones cut off by a restart and ones that only compacted don't count.
+ */
+const UNREAD = `r.status IN ('done', 'error') AND r.prompt <> '/compact'
+  AND r.finished_at > COALESCE((SELECT seen_at FROM chat_seen WHERE chat_id = r.chat_id), 0)`;
+
 const toEvent = (r: EventRow): RunEvent => ({ id: r.id, seq: r.seq, type: r.type, data: JSON.parse(r.data), at: r.created_at });
 
 /** The first non-empty line of a result, without leading markdown, for list previews. */
@@ -372,11 +381,29 @@ export class RunManager {
            (SELECT prompt FROM runs WHERE chat_id = c.chat_id ORDER BY created_at LIMIT 1) AS title,
            (SELECT status FROM runs WHERE chat_id = c.chat_id ORDER BY created_at DESC LIMIT 1) AS status,
            (SELECT COALESCE(result, error) FROM runs WHERE chat_id = c.chat_id AND COALESCE(result, error) IS NOT NULL
-            ORDER BY created_at DESC LIMIT 1) AS last_output
+            ORDER BY created_at DESC LIMIT 1) AS last_output,
+           (SELECT COUNT(*) FROM runs r WHERE r.chat_id = c.chat_id AND ${UNREAD}) AS unread
          FROM c ORDER BY c.updated_at DESC`,
       )
       .all(projectId, limit) as unknown as (Omit<ChatSummary, 'preview'> & { last_output: string | null })[];
     return rows.map(({ last_output, ...chat }) => ({ ...chat, preview: firstLine(last_output) }));
+  }
+
+  /** Unread runs in each project's chats. */
+  unreadByProject(): Map<string, number> {
+    const rows = db.prepare(`SELECT r.project_id, COUNT(*) AS n FROM runs r WHERE ${UNREAD} GROUP BY r.project_id`).all() as {
+      project_id: string;
+      n: number;
+    }[];
+    return new Map(rows.map((row) => [row.project_id, row.n]));
+  }
+
+  /** You've seen the chat as it is now. */
+  markSeen(chatId: string): void {
+    db.prepare('INSERT INTO chat_seen (chat_id, seen_at) VALUES (?, ?) ON CONFLICT (chat_id) DO UPDATE SET seen_at = excluded.seen_at').run(
+      chatId,
+      Date.now(),
+    );
   }
 
   get activeCount(): number {

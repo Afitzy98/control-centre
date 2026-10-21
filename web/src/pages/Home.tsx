@@ -1,5 +1,5 @@
 import { FolderPlus, FolderOpen, Plus, SquarePen } from 'lucide-react';
-import { Chevron, syncAnimations, Empty, Group, PageTitle, ProjectIcon, Skeleton, StatusIcon } from '../components';
+import { Chevron, syncAnimations, Empty, Group, PageTitle, ProjectIcon, Skeleton, StatusIcon, Unread } from '../components';
 import { TopBar, useShell } from '../shell';
 import type { Project } from '../types';
 import { UsageMeters } from '../Usage';
@@ -135,7 +135,10 @@ function ProjectRow({ project: p }: { project: Project }) {
         </p>
         <p className="cell-meta one-line">{preview}</p>
       </div>
-      <div className="cell-trail">{p.live ? <StatusIcon status={p.live} /> : <Chevron />}</div>
+      <div className="cell-trail">
+        <Unread count={p.unread} />
+        {p.live ? <StatusIcon status={p.live} /> : <Chevron />}
+      </div>
     </a>
   );
 }

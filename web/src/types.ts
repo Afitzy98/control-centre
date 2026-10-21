@@ -42,6 +42,8 @@ export interface ChatSummary {
   turns: number;
   cost_usd: number | null;
   updated_at: number;
+  /** Runs that finished since you last opened the chat. */
+  unread: number;
 }
 
 export interface Project {
@@ -60,6 +62,8 @@ export interface Project {
   /** In the project list: the most recently active chat and whether a run is live. */
   latestChat?: ChatSummary | null;
   live?: 'running' | 'waiting' | null;
+  /** In the project list: runs in its chats that finished since you last opened them. */
+  unread?: number;
   /** On the project page. */
   chats?: ChatSummary[];
 }

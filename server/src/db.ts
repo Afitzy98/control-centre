@@ -84,6 +84,12 @@ if (!runColumns.some((c) => c.name === 'fast')) db.exec('ALTER TABLE runs ADD CO
 const projectColumns = db.prepare('PRAGMA table_info(projects)').all() as { name: string }[];
 if (!projectColumns.some((c) => c.name === 'icon')) db.exec('ALTER TABLE projects ADD COLUMN icon TEXT');
 
+// When you last opened each chat: a run that finishes after that is unread. A database from
+// before this starts with everything read.
+const hadSeen = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chat_seen'`).get();
+db.exec('CREATE TABLE IF NOT EXISTS chat_seen (chat_id TEXT PRIMARY KEY, seen_at INTEGER NOT NULL)');
+if (!hadSeen) db.prepare('INSERT OR IGNORE INTO chat_seen SELECT DISTINCT chat_id, ? FROM runs').run(Date.now());
+
 // Runs that were live when the service last stopped can't be picked up again.
 db.prepare(
   `UPDATE runs SET status = 'interrupted', finished_at = ? WHERE status IN ('running', 'waiting')`,

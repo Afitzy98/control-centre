@@ -1,7 +1,7 @@
 import { ArrowLeft, ChevronLeft, Menu, PanelLeftClose, PanelLeftOpen, Plus, SquarePen, X } from 'lucide-react';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { usePolled } from './api';
-import { ProjectIcon, Spinner } from './components';
+import { ProjectIcon, Spinner, Unread } from './components';
 import { Brand, Logo } from './Logo';
 import type { Project, Run } from './types';
 import { UsageMeters } from './Usage';
@@ -193,6 +193,7 @@ function ProjectRow({ project, active, activeChatId }: { project: Project; activ
         </span>
         <span className="side-label">{project.name}</span>
         {project.live === 'running' && <Spinner size={15} className="side-spin" label="Working" />}
+        <Unread count={project.unread} className="side-unread" />
       </a>
       {chats.length > 0 && (
         <div className="side-chats">
@@ -206,6 +207,7 @@ function ProjectRow({ project, active, activeChatId }: { project: Project; activ
               <span className="one-line">{c.title}</span>
               {c.status === 'running' && <Spinner size={13} className="side-spin" label="Working" />}
               {c.status === 'waiting' && <span className="side-dot" aria-label="Needs you" />}
+              {c.id !== activeChatId && <Unread count={c.unread} />}
             </a>
           ))}
           {all.length > chats.length && (
@@ -240,8 +242,10 @@ export function TopBar({
   subtitle?: ReactNode;
   actions?: ReactNode;
 }) {
-  const { openDrawer, live } = useShell();
+  const { openDrawer, live, projects } = useShell();
   const waiting = live?.some((r) => r.status === 'waiting');
+  // Finished since you last looked, across every project: shown on the menu, where the drawer has them.
+  const unread = projects?.reduce((n, p) => n + (p.unread ?? 0), 0) ?? 0;
   return (
     <header className="topbar">
       {back ? (
@@ -260,9 +264,14 @@ export function TopBar({
       </div>
       <div className="topbar-actions">
         {actions}
-        <button type="button" className="icon-btn" onClick={openDrawer} aria-label={waiting ? 'Menu, something needs you' : 'Menu'}>
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={openDrawer}
+          aria-label={waiting ? 'Menu, something needs you' : unread ? `Menu, ${unread} new` : 'Menu'}
+        >
           <Menu size={22} />
-          {waiting && <span className="menu-badge" aria-hidden />}
+          {waiting ? <span className="menu-badge" aria-hidden /> : unread > 0 && <Unread count={unread} className="menu-unread" />}
         </button>
       </div>
     </header>

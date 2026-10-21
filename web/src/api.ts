@@ -19,7 +19,10 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   return data as T;
 }
 
-/** Fetches on mount and every `intervalMs` while the tab is visible. */
+/** Something changed that every list shows (a chat was read): polls fetch again now. */
+export const refreshAll = () => window.dispatchEvent(new Event('cc:refresh'));
+
+/** Fetches on mount, every `intervalMs` while the tab is visible, and on refreshAll(). */
 export function usePolled<T>(path: string | null, intervalMs = 4000) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -44,10 +47,13 @@ export function usePolled<T>(path: string | null, intervalMs = 4000) {
       if (document.visibilityState === 'visible') void load();
     }, intervalMs);
     const onVisible = () => document.visibilityState === 'visible' && void load();
+    const onRefresh = () => void load();
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('cc:refresh', onRefresh);
     return () => {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('cc:refresh', onRefresh);
     };
   }, [path, intervalMs, load]);
 

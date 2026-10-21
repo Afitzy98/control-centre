@@ -413,6 +413,44 @@ pre {
   color: var(--accent);
 }
 
+/* Finished since you last looked: green, like done. */
+.unread {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.cell-trail .unread {
+  margin-right: 8px;
+}
+
+.side-chat .unread {
+  margin-left: auto;
+}
+
+.menu-unread {
+  position: absolute;
+  top: 4px;
+  right: 2px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  font-size: 10.5px;
+  box-shadow: 0 0 0 2px var(--bg);
+}
+
 .side-dot {
   flex: none;
   width: 8px;
@@ -557,6 +595,17 @@ pre {
     bottom: 4px;
     width: 12px;
     height: 12px;
+  }
+
+  :root.side-collapsed .side-unread {
+    position: absolute;
+    top: 1px;
+    right: 4px;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    font-size: 10.5px;
+    box-shadow: 0 0 0 2px var(--side-bg, var(--bg));
   }
 }
 
