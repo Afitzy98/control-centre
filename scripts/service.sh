@@ -285,6 +285,8 @@ voice_setup() {
     HF_HOME="$data/models/hf" VIRTUAL_ENV="$venv" PATH="$venv/bin:$PATH" "$venv/bin/python" "$APP_DIR/server/voice/kokoro_mlx.py" >/dev/null
   echo "Downloading Parakeet, which calls hear you with (about 2.4 GB)…"
   HF_HOME="$data/models/hf" "$venv/bin/python" -I -c 'from huggingface_hub import snapshot_download; snapshot_download("mlx-community/parakeet-tdt-0.6b-v2")' >/dev/null
+  echo "Downloading Pocket TTS, on trial as another voice for calls (about 250 MB)…"
+  HF_HOME="$data/models/hf" "$venv/bin/python" -I -c 'from huggingface_hub import snapshot_download; snapshot_download("mlx-community/pocket-tts")' >/dev/null
   echo "Downloading Qwen3-TTS, on trial as another voice for calls (about 1.8 GB)…"
   HF_HOME="$data/models/hf" "$venv/bin/python" -I -c 'from huggingface_hub import snapshot_download; snapshot_download("mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-bf16")' >/dev/null
   echo "Voice is set up: calls connect over WebRTC to the call engine, which hears you with Parakeet and speaks with Kokoro on the GPU."

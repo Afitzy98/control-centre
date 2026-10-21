@@ -31,22 +31,44 @@ export function engineAvailable(): boolean {
   }
 }
 
-const QWEN_REPO = 'models--mlx-community--Qwen3-TTS-12Hz-0.6B-CustomVoice-bf16';
+// Voices only the engine has, on trial against Kokoro, offered once their model is downloaded.
+const TRIAL_VOICES: { repo: string; label: string; voices: [id: string, name: string][] }[] = [
+  {
+    repo: 'models--mlx-community--pocket-tts',
+    label: 'Pocket',
+    voices: [
+      ['pocket-alba', 'Alba'],
+      ['pocket-cosette', 'Cosette'],
+      ['pocket-fantine', 'Fantine'],
+      ['pocket-eponine', 'Eponine'],
+      ['pocket-azelma', 'Azelma'],
+      ['pocket-jean', 'Jean'],
+    ],
+  },
+  {
+    repo: 'models--mlx-community--Qwen3-TTS-12Hz-0.6B-CustomVoice-bf16',
+    label: 'Qwen',
+    voices: [
+      ['qwen-serena', 'Serena'],
+      ['qwen-vivian', 'Vivian'],
+      ['qwen-ryan', 'Ryan'],
+      ['qwen-aiden', 'Aiden'],
+    ],
+  },
+];
 
-/** Voices only the engine has: Qwen3-TTS, on trial against Kokoro, once it's downloaded. */
-export function engineVoices(): { id: string; name: string; accent: string }[] {
-  const snapshots = path.join(config.dataDir, 'models', 'hf', 'hub', QWEN_REPO, 'snapshots');
+function downloaded(repo: string): boolean {
+  const snapshots = path.join(config.dataDir, 'models', 'hf', 'hub', repo, 'snapshots');
   try {
-    if (!readdirSync(snapshots).some((dir) => existsSync(path.join(snapshots, dir, 'model.safetensors')))) return [];
+    return readdirSync(snapshots).some((dir) => existsSync(path.join(snapshots, dir, 'model.safetensors')));
   } catch {
-    return [];
+    return false;
   }
-  return [
-    { id: 'qwen-serena', name: 'Serena', accent: 'Qwen' },
-    { id: 'qwen-vivian', name: 'Vivian', accent: 'Qwen' },
-    { id: 'qwen-ryan', name: 'Ryan', accent: 'Qwen' },
-    { id: 'qwen-aiden', name: 'Aiden', accent: 'Qwen' },
-  ];
+}
+
+/** Voices only the engine has (Pocket TTS and Qwen3-TTS, on trial), once downloaded. */
+export function engineVoices(): { id: string; name: string; accent: string }[] {
+  return TRIAL_VOICES.filter((t) => downloaded(t.repo)).flatMap((t) => t.voices.map(([id, name]) => ({ id, name, accent: t.label })));
 }
 
 /** Starts the engine (and Whisper, which it uses) if they aren't running; resolves once it answers. */

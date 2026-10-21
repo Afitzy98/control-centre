@@ -223,30 +223,50 @@ def _speak(text: str, voice: str) -> list[np.ndarray]:
     return [np.asarray(r.audio, dtype=np.float32).reshape(-1) for r in model.generate(text=text, voice=voice, speed=SPEED, lang_code=lang)]
 
 
-# Qwen3-TTS, on trial against Kokoro: voices named "qwen-<speaker>". Slower (it streams, about
-# 0.2 s to its first sound, then a little faster than it speaks), so it gets a thread of its own,
-# and it isn't fetched mid-call: `scripts/service.sh voice` downloads it. It loads when a call
-# starts with one of its voices; chosen mid-call, the first sentence waits while it loads.
-QWEN_MODEL = os.environ.get("QWEN_TTS_MODEL", "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-bf16")
-_qwen_thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="qwen")
-_qwen = None
+# Voices on trial against Kokoro, named "<family>-<speaker>": they stream (audio comes as it's
+# made), from a thread of their own. Neither is fetched mid-call (`scripts/service.sh voice`
+# downloads them); a model loads when a call starts with one of its voices, and chosen mid-call,
+# the first sentence waits while it loads.
+#   pocket: Kyutai's Pocket TTS, ~0.3 s to the first sound, ~6x faster than it speaks.
+#   qwen: Qwen3-TTS 0.6B, ~1 s to the first sound, a little faster than it speaks.
+STREAMED = {
+    "pocket": {
+        "repo": os.environ.get("POCKET_TTS_MODEL", "mlx-community/pocket-tts"),
+        "args": lambda speaker: {"voice": speaker, "stream": True},
+        "warm": "alba",
+    },
+    "qwen": {
+        "repo": os.environ.get("QWEN_TTS_MODEL", "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-bf16"),
+        "args": lambda speaker: {"voice": speaker, "lang_code": "English", "stream": True, "streaming_interval": 0.32},
+        "warm": "serena",
+    },
+}
+_streamed_thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="streamed")
+_streamed_models: dict = {}
 
 
-def _load_qwen():
-    global _qwen
-    if _qwen is None:
+def streamed_family(voice: str) -> str | None:
+    """The trial family a voice belongs to, if it's downloaded."""
+    family = voice.split("-", 1)[0]
+    return family if family in STREAMED and "-" in voice and _cached(STREAMED[family]["repo"]) else None
+
+
+def _load_streamed(family: str):
+    if family not in _streamed_models:
         from mlx_audio.tts.utils import load_model
 
-        _qwen = load_model(QWEN_MODEL)
-        for _ in _qwen.generate(text="Hello.", voice="serena", lang_code="English", stream=True, streaming_interval=0.32):
+        spec = STREAMED[family]
+        model = load_model(spec["repo"])
+        for _ in model.generate(text="Hello.", **spec["args"](spec["warm"])):
             pass
-    return _qwen
+        _streamed_models[family] = model
+    return _streamed_models[family]
 
 
-def _qwen_stream(text: str, speaker: str, put, stopped) -> None:
-    """Runs on the Qwen thread: hands each chunk of audio to `put` as it's made, until `stopped()`."""
+def _stream(family: str, speaker: str, text: str, put, stopped) -> None:
+    """Runs on the trial voices' thread: hands each chunk of audio to `put` as it's made, until `stopped()`."""
     try:
-        for r in _load_qwen().generate(text=text, voice=speaker, lang_code="English", stream=True, streaming_interval=0.32):
+        for r in _load_streamed(family).generate(text=text, **STREAMED[family]["args"](speaker)):
             if stopped():
                 break
             put(np.asarray(r.audio, dtype=np.float32).reshape(-1))
@@ -259,8 +279,8 @@ def _pcm(audio: np.ndarray) -> bytes:
 
 
 class KokoroMLXTTS(TTSService):
-    """Kokoro on the Mac's GPU through mlx-audio: a sentence in a fraction of a second. Voices
-    starting "qwen-" are spoken by Qwen3-TTS instead, streamed as it makes them."""
+    """Kokoro on the Mac's GPU through mlx-audio: a sentence in a fraction of a second. The voices
+    on trial (STREAMED) are streamed by their own models instead."""
 
     def __init__(self, voice: str, **kwargs):
         super().__init__(
@@ -279,12 +299,13 @@ class KokoroMLXTTS(TTSService):
 
     async def run_tts(self, text: str, context_id: str):
         voice = self._settings.voice or DEFAULT_VOICE
-        if voice.startswith("qwen-") and not _cached(QWEN_MODEL):
-            voice = DEFAULT_VOICE
-        if voice.startswith("qwen-"):
-            async for frame in self._qwen_tts(text, voice.removeprefix("qwen-"), context_id):
+        family = streamed_family(voice)
+        if family:
+            async for frame in self._streamed_tts(family, voice.split("-", 1)[1], text, context_id):
                 yield frame
             return
+        if voice.split("-", 1)[0] in STREAMED:  # on trial but not downloaded
+            voice = DEFAULT_VOICE
         try:
             await self.start_tts_usage_metrics(text)
             loop = asyncio.get_running_loop()
@@ -299,12 +320,14 @@ class KokoroMLXTTS(TTSService):
         finally:
             await self.stop_ttfb_metrics()
 
-    async def _qwen_tts(self, text: str, speaker: str, context_id: str):
+    async def _streamed_tts(self, family: str, speaker: str, text: str, context_id: str):
         loop = asyncio.get_running_loop()
         chunks: asyncio.Queue = asyncio.Queue()
         stop = False
         # Cut off (you talked over it): the thread stops making the rest of the sentence.
-        job = loop.run_in_executor(_qwen_thread, _qwen_stream, text, speaker, lambda c: loop.call_soon_threadsafe(chunks.put_nowait, c), lambda: stop)
+        job = loop.run_in_executor(
+            _streamed_thread, _stream, family, speaker, text, lambda c: loop.call_soon_threadsafe(chunks.put_nowait, c), lambda: stop
+        )
         try:
             await self.start_tts_usage_metrics(text)
             first = True
@@ -316,7 +339,7 @@ class KokoroMLXTTS(TTSService):
                 yield TTSAudioRawFrame(audio=_pcm(audio), sample_rate=24000, num_channels=1, context_id=context_id)
             await job
         except Exception as err:
-            yield ErrorFrame(error=f"Qwen couldn't say that: {err}")
+            yield ErrorFrame(error=f"{family} couldn't say that: {err}")
         finally:
             stop = True
             await self.stop_ttfb_metrics()
@@ -521,10 +544,10 @@ def main():
     async def offer(request: web.Request):
         body = await request.json()
         voice = str(body.get("voice") or DEFAULT_VOICE)
-        # Qwen (on trial) loads only for a call that wants it, before it connects: loading it
+        # A voice on trial loads only for a call that wants it, before it connects: loading it
         # starves the call's audio for several seconds.
-        if voice.startswith("qwen-") and _cached(QWEN_MODEL):
-            await asyncio.get_running_loop().run_in_executor(_qwen_thread, _load_qwen)
+        if family := streamed_family(voice):
+            await asyncio.get_running_loop().run_in_executor(_streamed_thread, _load_streamed, family)
 
         async def start(connection):
             task = asyncio.create_task(run_call(connection, voice))
