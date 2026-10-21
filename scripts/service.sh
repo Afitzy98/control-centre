@@ -14,7 +14,8 @@
 #                                 charger, so the control centre stays reachable (asks for
 #                                 your password once: changing sleep needs admin rights)
 #   scripts/service.sh voice      set up voice calls' speech on this Mac: Whisper (whisper.cpp
-#                                 and its turbo model) to hear you, Kokoro on the GPU (MLX) to speak
+#                                 and its turbo model) and Parakeet to hear you, Kokoro on the
+#                                 GPU (MLX) to speak
 #   scripts/service.sh status     is it running, and does it answer
 #   scripts/service.sh logs       follow the logs
 set -euo pipefail
@@ -282,7 +283,11 @@ voice_setup() {
   echo "Loading Kokoro once (downloads its voices the first time)…"
   echo '{"id":1,"text":"Ready.","voice":"af_heart"}' |
     HF_HOME="$data/models/hf" VIRTUAL_ENV="$venv" PATH="$venv/bin:$PATH" "$venv/bin/python" "$APP_DIR/server/voice/kokoro_mlx.py" >/dev/null
-  echo "Voice is set up: calls connect over WebRTC to the call engine, which hears you with Whisper and speaks with Kokoro on the GPU."
+  echo "Downloading Parakeet, which calls hear you with (about 2.4 GB)…"
+  HF_HOME="$data/models/hf" "$venv/bin/python" -I -c 'from huggingface_hub import snapshot_download; snapshot_download("mlx-community/parakeet-tdt-0.6b-v2")' >/dev/null
+  echo "Downloading Qwen3-TTS, on trial as another voice for calls (about 1.8 GB)…"
+  HF_HOME="$data/models/hf" "$venv/bin/python" -I -c 'from huggingface_hub import snapshot_download; snapshot_download("mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-bf16")' >/dev/null
+  echo "Voice is set up: calls connect over WebRTC to the call engine, which hears you with Parakeet and speaks with Kokoro on the GPU."
 }
 
 say() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }

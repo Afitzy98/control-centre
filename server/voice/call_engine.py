@@ -4,7 +4,7 @@ The phone connects over WebRTC (signalled through the control centre's /api/call
 mic and our speech travel as a real call does, with the phone's echo cancellation. This process
 does the hearing and the speaking; the phone still runs the conversation with the agent:
 
-    phone mic -> Whisper (our whisper-server) -> turn taking (Silero VAD + Smart Turn v3)
+    phone mic -> Parakeet (or our whisper-server) -> turn taking (Silero VAD + Smart Turn v3)
       -> bridge -> Kokoro (MLX) -> phone speaker
 
 The bridge tells the phone over the WebRTC data channel what it heard ("heard" as you speak,
@@ -30,6 +30,7 @@ from pipecat.frames.frames import (
     BotStoppedSpeakingFrame,
     ErrorFrame,
     Frame,
+    InterimTranscriptionFrame,
     InterruptionFrame,
     LLMContextFrame,
     OutputTransportMessageFrame,
@@ -70,6 +71,19 @@ SPEED = 1.12
 EMPTY = re.compile(r"^[\s.,!?…-]*$|^\s*[\[(*].*[\])*]\s*$")
 FILLER = re.compile(r"^\s*(thanks for watching|you)[.!]?\s*$", re.I)
 SHORT_SECONDS = 2.5
+# Set in main(): Parakeet when it's downloaded, else Whisper.
+USE_PARAKEET = False
+
+
+def heard(stt: SegmentedSTTService, text: str) -> list[Frame]:
+    """What a segment's transcription passes on. If you started talking again before it was done,
+    an interim follows it: it says more is coming, so the turn doesn't end on this segment's text
+    while the next one is still being transcribed (Smart Turn would otherwise see this stale
+    finalized transcript and close the turn, splitting what you said in two)."""
+    frames: list[Frame] = [TranscriptionFrame(text=text, user_id="", timestamp=time_now_iso8601(), finalized=True)]
+    if stt._user_speaking:
+        frames.append(InterimTranscriptionFrame(text=text, user_id="", timestamp=time_now_iso8601()))
+    return frames
 
 
 class WhisperServerSTT(SegmentedSTTService):
@@ -105,7 +119,8 @@ class WhisperServerSTT(SegmentedSTTService):
         seconds = max(0, len(audio) - 44) / (2 * (self.sample_rate or 16000))
         if EMPTY.match(text) or (FILLER.match(text) and seconds < SHORT_SECONDS):
             return
-        yield TranscriptionFrame(text=text, user_id="", timestamp=time_now_iso8601(), finalized=True)
+        for frame in heard(self, text):
+            yield frame
 
     async def cleanup(self):
         await super().cleanup()
@@ -113,9 +128,74 @@ class WhisperServerSTT(SegmentedSTTService):
             await self._session.close()
 
 
-# MLX keeps its GPU state per thread: the model loads and runs on one thread of its own.
-_mlx = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kokoro")
+# MLX keeps its GPU state per thread: the models load and run on one thread of their own.
+_mlx = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx")
 _kokoro = None
+_parakeet = None
+PARAKEET_MODEL = os.environ.get("PARAKEET_MODEL", "mlx-community/parakeet-tdt-0.6b-v2")
+
+
+def _load_parakeet():
+    global _parakeet
+    if _parakeet is None:
+        import mlx.core as mx
+        from mlx_audio.stt import load
+
+        _parakeet = load(PARAKEET_MODEL)
+        # The first pass compiles kernels: do it now, not on the first thing said.
+        _parakeet.generate(mx.zeros(16000, dtype=mx.float32))
+    return _parakeet
+
+
+def _transcribe(pcm: bytes) -> str:
+    import mlx.core as mx
+
+    audio = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
+    return _load_parakeet().generate(mx.array(audio)).text
+
+
+def _cached(repo: str) -> bool:
+    """Whether a model is downloaded (the call engine won't fetch gigabytes in the middle of a call)."""
+    try:
+        from huggingface_hub import try_to_load_from_cache
+
+        return isinstance(try_to_load_from_cache(repo, "model.safetensors"), str)
+    except Exception:
+        return False
+
+
+def parakeet_ready() -> bool:
+    return _cached(PARAKEET_MODEL)
+
+
+class ParakeetSTT(SegmentedSTTService):
+    """Each stretch of speech the VAD marks, transcribed by Parakeet on the Mac's GPU: a tenth of a
+    second or two where Whisper takes most of a second, so your turn ends sooner."""
+
+    def __init__(self, **kwargs):
+        super().__init__(settings=STTSettings(model=PARAKEET_MODEL, language=Language.EN), **kwargs)
+
+    def can_generate_metrics(self) -> bool:
+        return True
+
+    @property
+    def wants_wav_segments(self) -> bool:
+        return False  # raw 16-bit mono at the pipeline's input rate
+
+    async def run_stt(self, pcm: bytes):
+        try:
+            await self.start_ttfb_metrics()
+            text = " ".join((await asyncio.get_running_loop().run_in_executor(_mlx, _transcribe, pcm)).split())
+        except Exception as err:  # keep the call going
+            yield ErrorFrame(error=f"Parakeet couldn't hear that: {err}")
+            return
+        finally:
+            await self.stop_ttfb_metrics()
+        seconds = len(pcm) / (2 * (self.sample_rate or 16000))
+        if EMPTY.match(text) or (FILLER.match(text) and seconds < SHORT_SECONDS):
+            return
+        for frame in heard(self, text):
+            yield frame
 
 
 def _load_kokoro():
@@ -136,8 +216,44 @@ def _speak(text: str, voice: str) -> list[np.ndarray]:
     return [np.asarray(r.audio, dtype=np.float32).reshape(-1) for r in model.generate(text=text, voice=voice, speed=SPEED, lang_code=lang)]
 
 
+# Qwen3-TTS, on trial against Kokoro: voices named "qwen-<speaker>". Slower (it streams, about
+# 0.2 s to its first sound, then a little faster than it speaks), so it gets a thread of its own,
+# and it isn't fetched mid-call: `scripts/service.sh voice` downloads it. It loads when a call
+# starts with one of its voices; chosen mid-call, the first sentence waits while it loads.
+QWEN_MODEL = os.environ.get("QWEN_TTS_MODEL", "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-bf16")
+_qwen_thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="qwen")
+_qwen = None
+
+
+def _load_qwen():
+    global _qwen
+    if _qwen is None:
+        from mlx_audio.tts.utils import load_model
+
+        _qwen = load_model(QWEN_MODEL)
+        for _ in _qwen.generate(text="Hello.", voice="serena", lang_code="English", stream=True, streaming_interval=0.32):
+            pass
+    return _qwen
+
+
+def _qwen_stream(text: str, speaker: str, put, stopped) -> None:
+    """Runs on the Qwen thread: hands each chunk of audio to `put` as it's made, until `stopped()`."""
+    try:
+        for r in _load_qwen().generate(text=text, voice=speaker, lang_code="English", stream=True, streaming_interval=0.32):
+            if stopped():
+                break
+            put(np.asarray(r.audio, dtype=np.float32).reshape(-1))
+    finally:
+        put(None)
+
+
+def _pcm(audio: np.ndarray) -> bytes:
+    return (np.clip(audio, -1.0, 1.0) * 32767).astype("<i2").tobytes()
+
+
 class KokoroMLXTTS(TTSService):
-    """Kokoro on the Mac's GPU through mlx-audio: a sentence in a fraction of a second."""
+    """Kokoro on the Mac's GPU through mlx-audio: a sentence in a fraction of a second. Voices
+    starting "qwen-" are spoken by Qwen3-TTS instead, streamed as it makes them."""
 
     def __init__(self, voice: str, **kwargs):
         super().__init__(
@@ -155,19 +271,47 @@ class KokoroMLXTTS(TTSService):
         self._settings.voice = voice
 
     async def run_tts(self, text: str, context_id: str):
+        voice = self._settings.voice or DEFAULT_VOICE
+        if voice.startswith("qwen-") and not _cached(QWEN_MODEL):
+            voice = DEFAULT_VOICE
+        if voice.startswith("qwen-"):
+            async for frame in self._qwen_tts(text, voice.removeprefix("qwen-"), context_id):
+                yield frame
+            return
         try:
             await self.start_tts_usage_metrics(text)
             loop = asyncio.get_running_loop()
-            parts = await loop.run_in_executor(_mlx, _speak, text, self._settings.voice or DEFAULT_VOICE)
+            parts = await loop.run_in_executor(_mlx, _speak, text, voice)
             await self.stop_ttfb_metrics()
             # Goes out in step with the audio: the phone shows the sentence as it's heard.
             yield OutputTransportMessageFrame(message={"type": "saying", "text": text})
             for audio in parts:
-                pcm = (np.clip(audio, -1.0, 1.0) * 32767).astype("<i2").tobytes()
-                yield TTSAudioRawFrame(audio=pcm, sample_rate=24000, num_channels=1, context_id=context_id)
+                yield TTSAudioRawFrame(audio=_pcm(audio), sample_rate=24000, num_channels=1, context_id=context_id)
         except Exception as err:  # one bad sentence shouldn't end the call
             yield ErrorFrame(error=f"Kokoro couldn't say that: {err}")
         finally:
+            await self.stop_ttfb_metrics()
+
+    async def _qwen_tts(self, text: str, speaker: str, context_id: str):
+        loop = asyncio.get_running_loop()
+        chunks: asyncio.Queue = asyncio.Queue()
+        stop = False
+        # Cut off (you talked over it): the thread stops making the rest of the sentence.
+        job = loop.run_in_executor(_qwen_thread, _qwen_stream, text, speaker, lambda c: loop.call_soon_threadsafe(chunks.put_nowait, c), lambda: stop)
+        try:
+            await self.start_tts_usage_metrics(text)
+            first = True
+            while (audio := await chunks.get()) is not None:
+                if first:
+                    first = False
+                    await self.stop_ttfb_metrics()
+                    yield OutputTransportMessageFrame(message={"type": "saying", "text": text})
+                yield TTSAudioRawFrame(audio=_pcm(audio), sample_rate=24000, num_channels=1, context_id=context_id)
+            await job
+        except Exception as err:
+            yield ErrorFrame(error=f"Qwen couldn't say that: {err}")
+        finally:
+            stop = True
             await self.stop_ttfb_metrics()
 
 
@@ -232,7 +376,7 @@ async def run_call(connection, voice: str):
         webrtc_connection=connection,
         params=TransportParams(audio_in_enabled=True, audio_out_enabled=True),
     )
-    stt = WhisperServerSTT(WHISPER_URL)
+    stt = ParakeetSTT() if USE_PARAKEET else WhisperServerSTT(WHISPER_URL)
     tts = KokoroMLXTTS(voice)
     context = LLMContext()
     # Silero hears speech; Smart Turn (the default stop strategy) judges whether you've finished
@@ -274,6 +418,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, required=True)
     args = parser.parse_args()
+    global USE_PARAKEET
+    USE_PARAKEET = os.environ.get("CALL_STT", "parakeet") == "parakeet" and parakeet_ready()
+    logger.info(f"Hearing with {'Parakeet' if USE_PARAKEET else 'Whisper'}")
 
     handler = SmallWebRTCRequestHandler()
     calls: set[asyncio.Task] = set()
@@ -281,6 +428,10 @@ def main():
     async def offer(request: web.Request):
         body = await request.json()
         voice = str(body.get("voice") or DEFAULT_VOICE)
+        # Qwen (on trial) loads only for a call that wants it, before it connects: loading it
+        # starves the call's audio for several seconds.
+        if voice.startswith("qwen-") and _cached(QWEN_MODEL):
+            await asyncio.get_running_loop().run_in_executor(_qwen_thread, _load_qwen)
 
         async def start(connection):
             task = asyncio.create_task(run_call(connection, voice))
@@ -293,18 +444,45 @@ def main():
         )
         return web.json_response(answer)
 
+    loaded = asyncio.Event()
+
     async def health(_request):
-        return web.json_response({"ok": True, "calls": len(calls), "voice": _kokoro is not None})
+        # Not ready until the models are loaded: loading starves the call's audio, so a call that
+        # started meanwhile would go deaf for its first seconds. The phone shows "Connecting".
+        status = 200 if loaded.is_set() else 503
+        return web.json_response({"ok": loaded.is_set(), "calls": len(calls), "stt": "parakeet" if USE_PARAKEET else "whisper"}, status=status)
+
+    async def load():
+        global USE_PARAKEET
+        loop = asyncio.get_running_loop()
+        if USE_PARAKEET:
+            try:
+                await loop.run_in_executor(_mlx, _load_parakeet)
+            except Exception as err:
+                logger.error(f"Parakeet didn't load, hearing with Whisper: {err}")
+                USE_PARAKEET = False
+        try:
+            await loop.run_in_executor(_mlx, _load_kokoro)
+        except Exception as err:  # no voice, no calls: exit, and calls go the old way
+            logger.error(f"Kokoro didn't load: {err}")
+            os._exit(1)
+        loaded.set()
 
     async def warm(app):
-        # Load Kokoro now, so the first reply isn't kept waiting.
-        asyncio.get_running_loop().run_in_executor(_mlx, _load_kokoro)
+        app["loader"] = asyncio.create_task(load())
 
     app = web.Application()
     app.router.add_post("/offer", offer)
     app.router.add_get("/health", health)
     app.on_startup.append(warm)
-    web.run_app(app, host="127.0.0.1", port=args.port, print=lambda *_: logger.info(f"Call engine on {args.port}"))
+    # Either way, exit at once rather than wait on a model still loading in its thread (a port
+    # already taken would otherwise leave this process hanging, never answering).
+    try:
+        web.run_app(app, host="127.0.0.1", port=args.port, print=lambda *_: logger.info(f"Call engine on {args.port}"))
+    except BaseException as err:
+        logger.error(f"Call engine stopped: {err!r}")
+        os._exit(1)
+    os._exit(0)
 
 
 if __name__ == "__main__":

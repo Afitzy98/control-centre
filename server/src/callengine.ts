@@ -31,6 +31,24 @@ export function engineAvailable(): boolean {
   }
 }
 
+const QWEN_REPO = 'models--mlx-community--Qwen3-TTS-12Hz-0.6B-CustomVoice-bf16';
+
+/** Voices only the engine has: Qwen3-TTS, on trial against Kokoro, once it's downloaded. */
+export function engineVoices(): { id: string; name: string; accent: string }[] {
+  const snapshots = path.join(config.dataDir, 'models', 'hf', 'hub', QWEN_REPO, 'snapshots');
+  try {
+    if (!readdirSync(snapshots).some((dir) => existsSync(path.join(snapshots, dir, 'model.safetensors')))) return [];
+  } catch {
+    return [];
+  }
+  return [
+    { id: 'qwen-serena', name: 'Serena', accent: 'Qwen' },
+    { id: 'qwen-vivian', name: 'Vivian', accent: 'Qwen' },
+    { id: 'qwen-ryan', name: 'Ryan', accent: 'Qwen' },
+    { id: 'qwen-aiden', name: 'Aiden', accent: 'Qwen' },
+  ];
+}
+
 /** Starts the engine (and Whisper, which it uses) if they aren't running; resolves once it answers. */
 export function warmEngine(): Promise<void> {
   clearTimeout(idle);
@@ -56,7 +74,8 @@ export function warmEngine(): Promise<void> {
     if (process.env.CALL_ENGINE_DEBUG === '1') process.stderr.write(chunk);
   });
   const started = (up = (async () => {
-    for (let i = 0; i < 120; i++) {
+    // It answers once its models are loaded: a few seconds, longer the first time after a reboot.
+    for (let i = 0; i < 360; i++) {
       if (child.exitCode !== null) throw new Error(`The call engine stopped while starting. ${log.trim().split('\n').pop() ?? ''}`);
       try {
         if ((await fetch(`http://127.0.0.1:${PORT}/health`)).ok) return;

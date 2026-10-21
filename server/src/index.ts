@@ -22,7 +22,7 @@ import {
   updateProject,
 } from './projects.js';
 import { CHAT_PAGE_RUNS, RunManager, type ApprovalDecision, type ChatEvent, type RunEvent, type TransientEvent } from './runs.js';
-import { engineAvailable, offerCall, touchEngine, warmEngine } from './callengine.js';
+import { engineAvailable, engineVoices, offerCall, touchEngine, warmEngine } from './callengine.js';
 import { sttAvailable, transcribe, warmStt } from './stt.js';
 import { synthesize, voiceEngine, voiceReady, VOICES, warm } from './tts.js';
 import { checkImages, IMAGE_TYPES, localImage, saveUpload, uploadFile } from './uploads.js';
@@ -398,7 +398,7 @@ app.get('/api/files', (req, res) => {
 app.get('/api/voices', (_req, res) => {
   // stt: whether calls can send their audio here for Whisper, rather than use the browser's recognizer.
   // callEngine: whether a call can run through the call engine (WebRTC, Pipecat) instead.
-  res.json({ voices: VOICES, ready: voiceReady(), engine: voiceEngine(), stt: sttAvailable(), callEngine: engineAvailable() });
+  res.json({ voices: VOICES, ready: voiceReady(), engine: voiceEngine(), stt: sttAvailable(), callEngine: engineAvailable(), engineVoices: engineAvailable() ? engineVoices() : [] });
 });
 
 // A call is starting: load the voice model now, so the first reply isn't kept waiting.
