@@ -23,7 +23,7 @@ export interface Run {
   model: string | null;
   /** Reasoning effort asked for; null leaves it to the model's default. */
   effort: EffortLevel | null;
-  /** 1 when fast mode was asked for (settings.fastMode); whether it applied is in the init and result events. */
+  /** Left from fast mode, which this plan doesn't offer: always 0 now. */
   fast: number;
   status: RunStatus;
   result: string | null;
@@ -81,7 +81,6 @@ export interface MessageOptions {
   profile?: Profile;
   model?: string | null;
   effort?: EffortLevel | null;
-  fast?: boolean;
   /** Said aloud on a voice call: the agent is told to answer as it would on the phone. */
   voice?: boolean;
   /** Images attached to the message: upload ids. */
@@ -603,7 +602,6 @@ export class RunManager {
       profile?: Profile;
       model?: string | null;
       effort?: EffortLevel | null;
-      fast?: boolean;
       voice?: boolean;
       images?: string[];
       /** Only compact the chat: the follow-up's prompt is /compact. */
@@ -640,8 +638,7 @@ export class RunManager {
       profile: opts.profile ?? last?.profile ?? project.profile,
       model: opts.model !== undefined ? opts.model || null : last ? last.model : project.model,
       effort: opts.effort !== undefined ? opts.effort || null : (last?.effort ?? null),
-      // Calls always run in fast mode: on the phone a quick answer matters most.
-      fast: opts.voice ? 1 : opts.fast !== undefined ? Number(opts.fast) : (last?.fast ?? 0),
+      fast: 0,
       status: 'running',
       result: null,
       error: null,
@@ -904,7 +901,6 @@ export class RunManager {
     // Stream output as it's written, with a summary of the model's thinking, as Claude Code shows it.
     options.includePartialMessages = true;
     if (supportsAdaptiveThinking(run.model)) options.thinking = { type: 'adaptive', display: 'summarized' };
-    if (run.fast) options.settings = { fastMode: true };
     if (run.resumed_from) options.resume = run.resumed_from;
     if (config.maxBudgetUsd !== undefined) options.maxBudgetUsd = config.maxBudgetUsd;
 
@@ -1000,8 +996,6 @@ export class RunManager {
             cwd: m.cwd,
             permissionMode: m.permissionMode,
             tools: Array.isArray(m.tools) ? m.tools.length : undefined,
-            fastMode: m.fast_mode_state,
-            fastModeReason: m.fast_mode_disabled_reason,
           });
           active.model = m.model;
         } else if (m.subtype === 'status') {
@@ -1115,8 +1109,6 @@ export class RunManager {
           costUsd: m.total_cost_usd,
           durationMs: m.duration_ms,
           numTurns: m.num_turns,
-          fastMode: m.fast_mode_state,
-          fastModeReason: m.fast_mode_disabled_reason,
         });
         run.status = isError ? 'error' : 'done';
         break;
@@ -1202,7 +1194,6 @@ export class RunManager {
       profile: run.profile,
       model: run.model,
       effort: run.effort,
-      fast: Boolean(run.fast),
       resumedFrom: run.resumed_from,
       voice: active.voice || undefined,
       images: active.images,

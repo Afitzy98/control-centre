@@ -157,7 +157,7 @@ app.get('/api/runs', (req, res) => {
 
 // Starts a run. Pass chatId to send a follow-up in an existing chat; projectId can then be left out.
 app.post('/api/runs', (req, res) => {
-  const { projectId, prompt, chatId, profile, model, effort, fast, voice, images } = req.body ?? {};
+  const { projectId, prompt, chatId, profile, model, effort, voice, images } = req.body ?? {};
   if (chatId !== undefined && typeof chatId !== 'string') throw new ValidationError('chatId must be a string');
   const chatProjectId = chatId ? runs.chatRuns(chatId)[0]?.project_id : undefined;
   if (chatId && !chatProjectId) throw new ValidationError('Chat not found');
@@ -173,7 +173,6 @@ app.post('/api/runs', (req, res) => {
     profile,
     model: typeof model === 'string' ? model : undefined,
     effort: effort === undefined ? undefined : effort || null,
-    fast: typeof fast === 'boolean' ? fast : undefined,
     voice: voice === true,
     images: checkImages(images),
   });
@@ -234,7 +233,7 @@ app.post('/api/chats/:id/messages', (req, res) => {
   if (!chatRuns.length) return void res.status(404).json({ error: 'Chat not found' });
   const project = getProject(chatRuns[0].project_id);
   if (!project) throw new ValidationError('Project not found');
-  const { text, profile, model, effort, fast, voice, images } = req.body ?? {};
+  const { text, profile, model, effort, voice, images } = req.body ?? {};
   if (profile !== undefined && !PROFILES.includes(profile)) throw new ValidationError('Unknown profile');
   if (effort !== undefined && effort !== null && effort !== '' && !EFFORTS.includes(effort)) {
     throw new ValidationError('Unknown effort level');
@@ -243,7 +242,6 @@ app.post('/api/chats/:id/messages', (req, res) => {
     profile,
     model: typeof model === 'string' ? model : undefined,
     effort: effort === undefined ? undefined : effort || null,
-    fast: typeof fast === 'boolean' ? fast : undefined,
     voice: voice === true,
     images: checkImages(images),
   });

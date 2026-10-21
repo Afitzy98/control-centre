@@ -74,19 +74,3 @@ export function modelName(id: string | null | undefined, list?: ModelList | null
 export function defaultLabel(list?: ModelList | null): string {
   return list?.defaultModel ? `Default · ${modelName(list.defaultModel, list)}` : 'Default';
 }
-
-/** Why fast mode didn't apply, as Claude Code reports it (fast_mode_disabled_reason). */
-export const FAST_REASON: Record<string, string> = {
-  free: 'not on your plan',
-  preference: 'turned off in Claude Code',
-  extra_usage_disabled: 'extra usage disabled',
-  network_error: "couldn't check",
-  unknown: 'reason unknown',
-  not_first_party: 'not offered by this provider',
-  disabled_by_env: 'turned off by an environment variable',
-  model_not_allowed: 'not available for this model',
-  sdk_opt_in_required: 'not requested',
-  pending: 'still being checked',
-};
-
-export const FAST_HINT = 'Faster output from Opus. Costs more, and may use extra usage.';

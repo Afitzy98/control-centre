@@ -21,7 +21,7 @@ export interface Run {
   profile: Profile;
   model: string | null;
   effort: Effort | null;
-  /** 1 when fast mode was asked for. */
+  /** Left from fast mode, which this plan doesn't offer: always 0 now. */
   fast: number;
   status: RunStatus;
   result: string | null;

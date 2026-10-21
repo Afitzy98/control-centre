@@ -169,9 +169,6 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
     return reply;
   }
 
-  // Fast mode as this Mac's account reports it: asked for, but extra usage is off.
-  const fastRequested = Boolean((options.settings as { fastMode?: boolean } | undefined)?.fastMode);
-  const fastMode = { fast_mode_state: 'off', fast_mode_disabled_reason: fastRequested ? 'extra_usage_disabled' : 'sdk_opt_in_required' };
 
   async function* run(): AsyncGenerator<SDKMessage> {
     const started = Date.now();
@@ -180,7 +177,7 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
     let turn = 0;
     while (prompt !== null && !interrupted) {
       turn++;
-      yield msg({ type: 'system', subtype: 'init', session_id: sessionId, model: options.model ?? 'claude-opus-5-5[1m]', cwd, permissionMode: options.permissionMode, tools: ['Read', 'Bash'], ...fastMode });
+      yield msg({ type: 'system', subtype: 'init', session_id: sessionId, model: options.model ?? 'claude-opus-5-5[1m]', cwd, permissionMode: options.permissionMode, tools: ['Read', 'Bash'] });
       if (turn === 1) {
         yield msg({ type: 'rate_limit_event', session_id: sessionId, rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', resetsAt: hours(3), unifiedWindows: { five_hour: { utilization: 0.12, resetsAt: hours(3) }, seven_day: { utilization: 0.18, resetsAt: hours(80) } } } });
       }
@@ -193,7 +190,7 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
         const post = 38_000;
         contextUsed.set(sessionId, post);
         yield msg({ type: 'system', subtype: 'compact_boundary', session_id: sessionId, compact_metadata: { trigger: 'manual', pre_tokens: pre, post_tokens: post } });
-        yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: '', total_cost_usd: 0.0412 * turn + 0.01, duration_ms: Date.now() - started, num_turns: 6 * turn, ...fastMode });
+        yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: '', total_cost_usd: 0.0412 * turn + 0.01, duration_ms: Date.now() - started, num_turns: 6 * turn });
         prompt = await nextPrompt();
         continue;
       }
@@ -224,7 +221,7 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
         yield toolResult(id, `Command running in background with ID: ${task.task_id}. Output is being written to: ${outputFile}`);
         yield msg({ type: 'system', subtype: 'background_tasks_changed', session_id: sessionId, tasks: [task] });
       }
-      yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: summary, total_cost_usd: 0.0412 * turn, duration_ms: Date.now() - started, num_turns: 6 * turn, ...fastMode });
+      yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: summary, total_cost_usd: 0.0412 * turn, duration_ms: Date.now() - started, num_turns: 6 * turn });
       if (background) {
         // Messages that arrive while it runs are answered; the agent wakes when it finishes.
         const until = Date.now() + Number(process.env.FAKE_AGENT_BACKGROUND_MS ?? 600_000);
@@ -238,14 +235,14 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
           if (said === undefined || interrupted) continue;
           const reply = `The import is still running in the background. About “${said.slice(0, 60)}”: noted, I'll fold that in.`;
           yield* say(reply);
-          yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: reply, total_cost_usd: 0.0412 * turn, duration_ms: Date.now() - started, num_turns: 6 * turn, ...fastMode });
+          yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: reply, total_cost_usd: 0.0412 * turn, duration_ms: Date.now() - started, num_turns: 6 * turn });
         }
         clearInterval(progress);
         if (interrupted || signal.aborted) return;
         yield msg({ type: 'system', subtype: 'background_tasks_changed', session_id: sessionId, tasks: [] });
         const done = 'The background job finished. Everything passed.';
         yield* say(done);
-        yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: done, total_cost_usd: 0.0412 * turn, duration_ms: Date.now() - started, num_turns: 6 * turn, ...fastMode });
+        yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: done, total_cost_usd: 0.0412 * turn, duration_ms: Date.now() - started, num_turns: 6 * turn });
       }
       prompt = await nextPrompt();
     }

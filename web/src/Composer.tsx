@@ -15,7 +15,7 @@ import {
 import { api } from './api';
 import { useAttachments } from './attachments';
 import { SelectPill, Spinner, syncAnimations } from './components';
-import { FAST_HINT, type Effort } from './models';
+import type { Effort } from './models';
 import { ModelPicker } from './ModelPicker';
 import type { Profile } from './types';
 import { UsagePills } from './Usage';
@@ -216,7 +216,6 @@ interface Props {
   profile: Profile;
   model: string | null;
   effort?: Effort | null;
-  fast?: boolean;
   placeholder: string;
   autoFocus?: boolean;
   /** The agent is busy: you can type ahead, and Send becomes Stop. */
@@ -229,7 +228,7 @@ interface Props {
   /** Shown beside the usage pills: the chat's context meter. */
   extra?: ReactNode;
   /** Resolves once the message is accepted; throw to keep the text and show the error. */
-  onSend: (message: { prompt: string; images: string[]; profile: Profile; model: string; effort: Effort | ''; fast: boolean }) => Promise<void>;
+  onSend: (message: { prompt: string; images: string[]; profile: Profile; model: string; effort: Effort | '' }) => Promise<void>;
 }
 
 /** The message box for new chats and follow-ups: text, dictation, send or stop, then permissions, model and usage. */
@@ -238,7 +237,6 @@ export function Composer({
   profile: initialProfile,
   model: initialModel,
   effort: initialEffort,
-  fast: initialFast = false,
   placeholder,
   autoFocus,
   working = false,
@@ -252,7 +250,6 @@ export function Composer({
   const [profile, setProfile] = useState<Profile>(initialProfile);
   const [model, setModel] = useState(initialModel ?? '');
   const [effort, setEffort] = useState<Effort | ''>(initialEffort ?? '');
-  const [fast, setFast] = useState(initialFast);
   const [keyboard] = useState(hasKeyboard);
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -293,7 +290,7 @@ export function Composer({
     setBusy(true);
     setError(null);
     try {
-      await onSend({ prompt, images: attachments.ids, profile, model, effort, fast });
+      await onSend({ prompt, images: attachments.ids, profile, model, effort });
       writeDraft(draftKey, '');
       setPrompt('');
       attachments.clear();
@@ -478,23 +475,11 @@ export function Composer({
         <ModelPicker
           model={model}
           effort={effort}
-          fast={fast}
-          onFast={setFast}
           onChange={(next) => {
             setModel(next.model);
             setEffort(next.effort);
           }}
         />
-        <button
-          type="button"
-          className={`select-pill fast-toggle desk-only ${fast ? 'on' : ''}`}
-          aria-pressed={fast}
-          onClick={() => setFast(!fast)}
-          title={`Fast mode: ${FAST_HINT}`}
-        >
-          <Zap size={14} aria-hidden />
-          Fast
-        </button>
         {extra}
         <UsagePills refreshKey={working} />
       </div>

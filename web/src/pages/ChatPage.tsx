@@ -333,7 +333,7 @@ export function ChatPage({ id }: { id: string }) {
           carried={carried}
           title={title}
           onSend={async (text) => {
-            await api(`/chats/${id}/messages`, { body: { text, voice: true, fast: true } });
+            await api(`/chats/${id}/messages`, { body: { text, voice: true } });
             follow();
           }}
           onEnd={() => setCalling(false)}
@@ -349,15 +349,14 @@ export function ChatPage({ id }: { id: string }) {
             profile={lastRun.profile}
             model={lastRun.model}
             effort={lastRun.effort}
-            fast={Boolean(lastRun.fast)}
             placeholder={pending ? 'Add a message, then allow or deny' : active ? 'Message the agent' : 'Reply, or ask for something else'}
             working={active}
             onStop={() => api(`/runs/${last.runId}/stop`, { method: 'POST' })}
             onCall={() => setCalling(true)}
             extra={<ContextPill chatId={id} reading={context} autoPercent={chat.autoCompactPercent} working={active && !waiting} compacting={compacting} />}
-            onSend={async ({ prompt, images, profile, model, effort, fast }) => {
+            onSend={async ({ prompt, images, profile, model, effort }) => {
               // Joins the running agent at its next step, or starts the chat's next run.
-              await api(`/chats/${id}/messages`, { body: { text: prompt, images, profile, model, effort, fast } });
+              await api(`/chats/${id}/messages`, { body: { text: prompt, images, profile, model, effort } });
               follow();
             }}
           />
@@ -543,8 +542,7 @@ export function NewChatPage({ projectId }: { projectId: string }) {
           active={false}
           title={project.general ? 'General' : project.name}
           onSend={async (text) => {
-            // Calls always use fast mode: a quick answer matters more on the phone.
-            const run = await api<Run>('/runs', { body: { projectId, prompt: text, voice: true, fast: true } });
+            const run = await api<Run>('/runs', { body: { projectId, prompt: text, voice: true } });
             // The call carries on in the new chat.
             carryCall(run.chat_id);
             window.location.replace(`#/c/${run.chat_id}`);
@@ -563,8 +561,8 @@ export function NewChatPage({ projectId }: { projectId: string }) {
             placeholder={project.general ? 'Ask anything' : 'Describe the task'}
             autoFocus
             suggestions={project.general ? SUGGESTIONS.general : SUGGESTIONS.project}
-            onSend={async ({ prompt, images, profile, model, effort, fast }) => {
-              const run = await api<Run>('/runs', { body: { projectId, prompt, images, profile, model, effort, fast } });
+            onSend={async ({ prompt, images, profile, model, effort }) => {
+              const run = await api<Run>('/runs', { body: { projectId, prompt, images, profile, model, effort } });
               // Replace, so Back from the chat returns to the project rather than this empty screen.
               window.location.replace(`#/c/${run.chat_id}`);
             }}

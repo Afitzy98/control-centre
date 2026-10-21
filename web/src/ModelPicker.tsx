@@ -1,6 +1,6 @@
-import { Check, ChevronDown, Cpu, Zap } from 'lucide-react';
+import { Check, ChevronDown, Cpu } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { defaultLabel, EFFORT_LABEL, FAST_HINT, modelName, useModels, type Effort, type ModelOption } from './models';
+import { defaultLabel, EFFORT_LABEL, modelName, useModels, type Effort, type ModelOption } from './models';
 
 // Model and effort, picked as in Claude Code's /model: the models with what each is for, then
 // how hard to think. A popover above the pill on a desk, a sheet from the bottom on a phone.
@@ -10,15 +10,11 @@ const ALL_EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 export function ModelPicker({
   model,
   effort,
-  fast,
   onChange,
-  onFast,
 }: {
   model: string;
   effort: Effort | '';
-  fast: boolean;
   onChange: (next: { model: string; effort: Effort | '' }) => void;
-  onFast: (fast: boolean) => void;
 }) {
   const list = useModels();
   const [open, setOpen] = useState(false);
@@ -72,7 +68,6 @@ export function ModelPicker({
           {!model && <span className="pick-default">Default · </span>}
           {resolved}
           {effort && <span className="pick-effort"> · {EFFORT_LABEL[effort]}</span>}
-          {fast && <span className="pick-fast"> · Fast</span>}
         </span>
         <ChevronDown size={13} strokeWidth={2.4} className="select-pill-chev" aria-hidden />
       </button>
@@ -111,14 +106,6 @@ export function ModelPicker({
                 <p className="picker-hint">How hard the model thinks before it acts. Higher is slower and uses more of your limits.</p>
               </>
             )}
-            <button type="button" role="switch" aria-checked={fast} className={`switch-row ${fast ? 'on' : ''}`} onClick={() => onFast(!fast)}>
-              <Zap size={18} className="switch-icon" aria-hidden />
-              <span className="picker-row-text">
-                <span className="picker-row-name">Fast mode</span>
-                <span className="picker-row-desc">{FAST_HINT}</span>
-              </span>
-              <span className="switch" aria-hidden />
-            </button>
             <button type="button" className="btn btn-primary picker-done" onClick={() => setOpen(false)}>
               Done
             </button>
