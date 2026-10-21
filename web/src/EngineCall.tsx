@@ -366,7 +366,12 @@ export function EngineCallScreen({
 
       <div className="call-center">
         <div className="call-orb-wrap" ref={orbRef}>
-          {working && <span className="call-ring" ref={syncAnimations} aria-hidden />}
+          {working && (
+            <>
+              <span className="call-ring" ref={syncAnimations} aria-hidden />
+              <span className="call-ring" ref={syncAnimations} aria-hidden />
+            </>
+          )}
           <button type="button" className="call-orb" ref={syncAnimations} key={phase} onClick={tapOrb} aria-label={speaking ? 'Stop talking' : muted ? 'Unmute' : working ? 'Working on a reply' : label}>
             {phase === 'sending' ? (
               <Dots />

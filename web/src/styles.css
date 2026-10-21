@@ -3792,26 +3792,31 @@ details.thinking[open] .thinking-chev {
 
 .call-ring {
   position: absolute;
-  inset: -12px;
-  border: 2px solid var(--accent);
+  inset: -14px;
+  border: 3px solid var(--accent);
   border-radius: 50%;
-  opacity: 0.6;
+  opacity: 0.9;
   pointer-events: none;
+}
+
+/* Two rings, half a beat apart, so there's always one on its way out. */
+.call-ring + .call-ring {
+  animation-delay: -0.8s;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .call-ring {
-    animation: call-ring 1.4s ease-out infinite;
+    animation: call-ring 1.6s ease-out infinite;
   }
 }
 
 @keyframes call-ring {
   from {
-    transform: scale(0.94);
-    opacity: 0.85;
+    transform: scale(0.96);
+    opacity: 0.95;
   }
   to {
-    transform: scale(1.4);
+    transform: scale(1.5);
     opacity: 0;
   }
 }
