@@ -2,12 +2,13 @@
   "name": "control-centre",
   "version": "0.0.0-development",
   "private": true,
-  "description": "Personal control centre for running Claude Code agents across local projects",
+  "description": "Run Claude Code agents in your local projects from your phone, over Tailscale",
   "type": "module",
   "engines": {
     "node": ">=22.13"
   },
   "scripts": {
+    "setup": "scripts/setup.sh",
     "dev": "concurrently -k -n server,web -c blue,magenta \"npm:dev:server\" \"npm:dev:web\"",
     "dev:server": "tsx watch server/src/index.ts",
     "dev:web": "vite",

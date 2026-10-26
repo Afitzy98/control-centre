@@ -3,11 +3,10 @@ import path from 'node:path';
 import { isGeneral, type Project } from './projects.js';
 
 // What an agent is told about the project it works in, added to its system prompt. Claude Code
-// already loads CLAUDE.md and the git status; this names the project as the control centre knows
-// it, and for a repo with no CLAUDE.md gives it what does describe the repo: its AGENTS.md, or the
-// start of its README, and what's at the top level.
+// already loads CLAUDE.md, AGENTS.md and the git status; this names the project as the control
+// centre knows it, and for a repo with neither gives it what does describe the repo: the start of
+// its README, and what's at the top level.
 
-const AGENTS_CHARS = 8000;
 const README_CHARS = 4000;
 const TOP_LEVEL = 40;
 
@@ -22,8 +21,11 @@ function readStart(file: string, max: number): string | null {
   }
 }
 
-function hasClaudeMd(dir: string): boolean {
-  return ['CLAUDE.md', 'CLAUDE.local.md', '.claude/CLAUDE.md'].some((f) => existsSync(path.join(dir, f)));
+/** Instructions Claude Code loads by itself. */
+const INSTRUCTIONS = ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', '.claude/CLAUDE.md', '.claude/AGENTS.md'];
+
+function hasInstructions(dir: string): boolean {
+  return INSTRUCTIONS.some((f) => existsSync(path.join(dir, f)));
 }
 
 function topLevel(dir: string): string | null {
@@ -46,16 +48,14 @@ export function projectBrief(project: Project): string {
   }
   const lines = [`You are working in the project "${project.name}" at ${project.path}.`];
   if (project.description.trim()) lines.push(`The user describes it as: ${project.description.trim()}`);
-  if (hasClaudeMd(project.path)) return lines.join(' ');
+  if (hasInstructions(project.path)) return lines.join(' ');
 
-  const agents = readStart(path.join(project.path, 'AGENTS.md'), AGENTS_CHARS);
-  const readmeName = agents ? null : ['README.md', 'readme.md', 'Readme.md', 'README'].find((f) => existsSync(path.join(project.path, f)));
+  const readmeName = ['README.md', 'readme.md', 'Readme.md', 'README'].find((f) => existsSync(path.join(project.path, f)));
   const readme = readmeName ? readStart(path.join(project.path, readmeName), README_CHARS) : null;
   const files = topLevel(project.path);
 
-  const parts = [lines.join(' '), 'It has no CLAUDE.md, so here is what describes it. Read further before relying on anything you are unsure of.'];
-  if (agents) parts.push(`Its AGENTS.md (instructions for coding agents; follow them as you would a CLAUDE.md):\n<agents-md>\n${agents}\n</agents-md>`);
-  else if (readme) parts.push(`The start of its ${readmeName}:\n<readme>\n${readme}\n</readme>`);
+  const parts = [lines.join(' '), 'It has no CLAUDE.md or AGENTS.md, so here is what describes it. Read further before relying on anything you are unsure of.'];
+  if (readme) parts.push(`The start of its ${readmeName}:\n<readme>\n${readme}\n</readme>`);
   if (files) parts.push(`At the top level: ${files}.`);
   return parts.join('\n\n');
 }

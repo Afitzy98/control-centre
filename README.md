@@ -1,81 +1,92 @@
 # Control centre
 
-A small web app for running Claude Code agents in your local project folders, built to be used from your phone.
+Run Claude Code agents in the project folders on your Mac, from your phone.
 
-- **Projects:** register folders (work repos, research, side projects). Each shows whether it has a CLAUDE.md, its git branch and uncommitted changes.
-- **Chats:** open a project and start a chat, and an agent starts in that folder through the Claude Agent SDK, with your CLAUDE.md files and Claude Code settings loaded. Output streams live. The General project is your home folder, for any chat or for checking things on the Mac.
-- **Permission modes:** Auto by default, Full access when you want no checks, and stricter modes for repos you want to watch. When an agent does ask, you get the command or diff and Allow, Allow for run, or Deny with a note.
-- **Follow-ups:** reply in a chat to continue the same session. Each reply is a run in that chat.
-- **Dictation:** the mic button in the message box types what you say, where the browser supports speech recognition.
-- **History:** every chat, its transcript, duration and estimated cost are kept in SQLite.
+You add folders as projects, open a chat in one, and an agent starts in that folder with your CLAUDE.md files and Claude Code settings loaded. You watch it work, answer its questions and approvals, and send it more while it runs. It's one Node process on your Mac, reachable only over your own Tailscale network.
 
-It is one Node process serving both the API and the web UI on one port, bound to `127.0.0.1`. Tailscale Serve makes it reachable from your phone over your tailnet only.
+- **Chats** stream live, with each tool step, thinking, background commands' output, and charts or diagrams the agent draws. Reply to carry on the same session. Rename or delete chats with a right click, a long press, or the ⋯ in a chat.
+- **Approvals and questions** show the command or diff with Allow, Allow for run, or Deny with a note. When the agent asks you something, you tap an answer.
+- **Permission modes** per project or per message: Auto (the default), Full access, Edits only, Ask me, Read only.
+- **Images** go with any message: attach, paste or drop them.
+- **Voice:** dictate into the message box, or have a voice call with the agent, with speech recognised and spoken on your Mac (optional, Apple Silicon).
+- **Usage and context:** your plan's session and weekly use, how full each chat's context is, and a Compact button.
+- **This Mac:** CPU, memory, disk, temperatures and battery at a glance.
+- **Unread badges**, model and effort picker, and every chat kept in SQLite with its cost.
 
-## Requirements
+## What you need
 
-- macOS with Node.js 22.13 or newer (uses the built-in `node:sqlite`).
-- Claude Code credentials: either an `ANTHROPIC_API_KEY`, or your existing Claude Code login on the Mac. See [Authentication](#authentication).
-- Tailscale on the Mac and your phone, for remote access.
+- A Mac (macOS, Apple Silicon or Intel; voice calls need Apple Silicon).
+- [Node.js](https://nodejs.org) 22.13 or newer (`brew install node`, or `nvm install 22`).
+- [Claude Code](https://code.claude.com), installed and logged in: `curl -fsSL https://claude.ai/install.sh | bash`, then run `claude` once and log in. Agents use that login. An Anthropic API key works instead (see [Signing in to Claude](#signing-in-to-claude)).
+- [Tailscale](https://tailscale.com/download) on the Mac and on your phone, signed in to the same account.
 
 ## Set up
 
 ```bash
-cd control-centre
+git clone <this repo's URL> ~/control-centre
+cd ~/control-centre
+scripts/setup.sh
+```
+
+The setup script:
+
+1. Checks the things above and tells you what's missing.
+2. Writes your settings to `.env`: your Tailscale login (so your devices get in with no password), a login token for the Mac itself, and the folders your projects live in.
+3. Builds the app and installs it as a LaunchAgent, so it starts when you log in and restarts if it stops. It also turns on auto-update (see [Updates](#updates)).
+4. Runs `tailscale serve` so the app is at `https://<your-mac>.<your-tailnet>.ts.net`, on your tailnet only. Tailscale may ask you to turn on HTTPS certificates the first time.
+
+It asks before each step that changes something (`--yes` takes the defaults), and it's safe to run again.
+
+Then open the address it prints on your phone and use Share → Add to Home Screen, so it opens like an app. On the Mac, `http://127.0.0.1:4600` works too, with `CONTROL_TOKEN` from `.env` as the login.
+
+### First steps in the app
+
+- **Add project** lists the folders inside your project folders. Pick one, or type any path.
+- **General** is your home folder, for chats that aren't about one repo.
+- Agents do better in a repo with a CLAUDE.md. If one is missing, start a chat with "Read this repo and write a CLAUDE.md covering what it is, how to run it, and the conventions to follow."
+
+### Set up by hand
+
+If you'd rather not use the script:
+
+```bash
 npm install
-cp .env.example .env
-```
-
-Edit `.env`: set `TAILSCALE_USERS` to your Tailscale login (see [Access](#access)), and set `PROJECT_ROOTS` to the folders your projects live in (for example `~/code,~/research`). The "Add project" screen lists the folders one level inside them.
-
-Try it in the foreground first:
-
-```bash
-npm run build
-npm start              # http://127.0.0.1:4600
-```
-
-## Run it as a service
-
-```bash
+cp .env.example .env     # set TAILSCALE_USERS (or CONTROL_TOKEN) and PROJECT_ROOTS
 scripts/service.sh install
-```
-
-This builds the app and installs a LaunchAgent (`~/Library/LaunchAgents/com.<you>.control-centre.plist`). It starts when you log in and restarts if it crashes. The `PATH` from the shell you run the install in is saved into the service, so agents' commands find the same `git`, `brew` tools and so on.
-
-Other commands: `scripts/service.sh restart` (rebuild and restart after changes), `deploy` (build, check the new build starts, then restart once no agent is running, which is how an agent ships changes to this app from inside it), `update` and `auto-update on|off` (see below), `status`, `logs`, `uninstall`. Logs are in `~/Library/Logs/control-centre/`. If you change Node versions (for example with nvm), run `install` again, because the service records the path to `node`.
-
-### Releases and auto-deploy
-
-Every push to `main` runs `.github/workflows/release.yml`: it checks commit messages, typechecks, builds, then [semantic-release](https://semantic-release.gitbook.io) tags a new version and publishes GitHub release notes when there are `feat:` or `fix:` commits (a `!` or `BREAKING CHANGE:` footer makes a major release). The version lives in the git tag only; nothing is committed back.
-
-`install` also turns on an updater LaunchAgent that runs `scripts/service.sh update` every 5 minutes. When a new `v*` tag appears it fast-forwards `main` to it and runs `deploy`. It waits, rather than touching anything, while `main` has uncommitted changes, another branch is checked out, or local `main` has diverged. A release that fails to deploy is skipped until a newer one. Turn it on or off with `scripts/service.sh auto-update on|off`; its log is `~/Library/Logs/control-centre/updater.log`, and `status` shows the deployed release.
-
-Commits must follow [Conventional Commits](https://www.conventionalcommits.org) (`feat:`, `fix:`, `chore:`, `docs:`, `refactor:`, …). `npm install` sets up a commit-msg hook that checks this with commitlint.
-
-Two macOS details that affect an always-on service:
-
-- **Sleep:** nothing runs while the Mac is asleep. To keep it reachable on power, turn on "Prevent automatic sleeping on power adapter when the display is off" in System Settings → Battery → Options.
-- **Protected folders:** a background process can't read Desktop, Documents, Downloads or iCloud Drive without permission, and will fail quietly there. Keep projects somewhere like `~/code`, or give the `node` binary Full Disk Access in System Settings → Privacy & Security.
-
-## Use it from your phone with Tailscale
-
-On the Mac:
-
-```bash
 tailscale serve --bg --https=443 http://127.0.0.1:4600
 ```
 
-If you use the Mac App Store version of Tailscale, the CLI is at `/Applications/Tailscale.app/Contents/MacOS/Tailscale`. Serve may ask you to enable HTTPS certificates for your tailnet the first time.
+With the Mac App Store version of Tailscale, the CLI is `/Applications/Tailscale.app/Contents/MacOS/Tailscale`. Use `serve`, never `funnel`: Funnel publishes to the public internet.
 
-It prints an address like `https://your-mac.your-tailnet.ts.net`. Open it on your phone (or on the Mac) and you're in, then use Share → Add to Home Screen so it opens like an app. `tailscale serve status` shows the mapping and `tailscale serve reset` removes it.
+## Optional extras
 
-Use `serve`, not `funnel`. Funnel publishes to the public internet.
+- **Voice calls:** `scripts/service.sh voice` sets up speech on your Mac with Homebrew and uv: Whisper and Parakeet to hear you, Kokoro to speak, and a call engine for real turn taking. About 5 GB of models; Apple Silicon only. Dictation works without it, using the browser's speech recognition.
+- **Lid closed:** `scripts/service.sh awake on` keeps the Mac awake while it's on the charger, so the app stays reachable with the lid shut (it asks for your password once; `awake off` undoes it). Nothing runs while the Mac sleeps.
+- **Protected folders:** a background service can't read Desktop, Documents, Downloads or iCloud Drive and fails quietly there. Keep projects somewhere like `~/code`, or give the `node` binary Full Disk Access in System Settings → Privacy & Security.
 
-### Access
+## Updates
 
-The app stays bound to `127.0.0.1`, so nothing on your local network can reach it directly. Tailscale Serve adds a `Tailscale-User-Login` header to every request from your tailnet, and the app lets in the logins listed in `TAILSCALE_USERS` with no password. It also requires the request's Host to be a `*.ts.net` name, so a web page open on the Mac can't reach the app through localhost.
+Auto-update checks the repo you cloned from every 5 minutes. When a new release tag (`vX.Y.Z`) appears, it fast-forwards your checkout to it, checks the new build starts, and restarts the app once no agent is running. It waits, touching nothing, while you have uncommitted changes, another branch checked out, or a local `main` that has diverged from the release. Turn it off with `scripts/service.sh auto-update off`.
 
-`CONTROL_TOKEN` is optional. Set it (`npm run token`) if you want `http://127.0.0.1:4600` to show a token login, or to call the API from a tagged tailnet device, which Serve sends without a user header.
+Releases are made by GitHub Actions on pushes to `main` (`.github/workflows/release.yml`, semantic-release): `feat:` and `fix:` commits tag a new version. If you fork the repo, your fork makes its own releases the same way.
+
+## Settings
+
+All in `.env`. After a change, run `scripts/service.sh restart`.
+
+| Setting | What it does |
+| --- | --- |
+| `TAILSCALE_USERS` | Tailscale logins let in with no password, comma-separated. |
+| `CONTROL_TOKEN` | A login token for `http://127.0.0.1` and for scripts (`npm run token` makes one). |
+| `PROJECT_ROOTS` | Folders whose subfolders Add project offers, e.g. `~/code,~/research`. |
+| `ANTHROPIC_API_KEY` | Use an API key instead of your Claude Code login. |
+| `DEFAULT_PROFILE` | Permission mode for new projects: `auto`, `full`, `edits`, `ask` or `readonly`. |
+| `MAX_CONCURRENT_RUNS` | How many agents can work at once (default 3). |
+| `MAX_BUDGET_USD` | A cap on one run's estimated spend. |
+| `AUTO_COMPACT_PERCENT` | Compact a chat after a turn that leaves its context this full (default 50; 0 is off). |
+| `PORT`, `HOST`, `DATA_DIR` | Where it listens (keep `HOST=127.0.0.1`) and where its data lives (`~/.control-centre`). |
+
+Notes for your own agents that shouldn't be in the repo go in `CLAUDE.local.md` at the repo's root. It's gitignored, and Claude Code loads it alongside CLAUDE.md.
 
 ## Permission modes
 
@@ -89,83 +100,92 @@ Each project has a default, and you can change it per message with the pill unde
 | Ask me | Every edit and command waits for your approval. |
 | Read only | Reads and searches. Edits and commands are removed, nothing prompts. |
 
-With Full access, an agent can run any command your user account can, and anyone signed in to your tailnet can start one. Keep the app on `tailscale serve`.
+Allow rules in your Claude Code settings still apply in Auto, Edits only and Ask me. "Allow for run" adds the rule for that session only and doesn't write to any settings file.
 
-Allow rules already in your Claude Code settings still apply in Auto, Edits only and Ask me. "Allow for run" adds the rule for that session only and doesn't write to any settings file.
+## Signing in to Claude
 
-## Authentication
+With `ANTHROPIC_API_KEY` empty, agents use the Claude Code login on the Mac, and the usage meters show your plan's session and weekly use. With a key set, usage is billed to that Console account and the meters hide.
 
-With `ANTHROPIC_API_KEY` set in `.env`, agents use the API key and usage is billed to your Console account. With it empty, the SDK falls back to the Claude Code login already on the Mac.
+Anthropic's [legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance) says Pro and Max usage limits assume ordinary, individual use of Claude Code and the Agent SDK, and that products built on the Agent SDK should use API keys. Read it and decide which fits you.
 
-Anthropic's Claude Code legal and compliance page says Pro and Max usage limits assume ordinary, individual use of Claude Code and the Agent SDK, and that developers building products on the Agent SDK should use API key authentication. Read it and decide which fits: https://code.claude.com/docs/en/legal-and-compliance
+## Access and security
 
-`MAX_BUDGET_USD` in `.env` caps the estimated spend of a single run.
+- The app listens on `127.0.0.1` only, so nothing on your local network can reach it. Tailscale Serve proxies your tailnet to it over HTTPS.
+- Serve tells the app who's connecting (`Tailscale-User-Login`), and only logins in `TAILSCALE_USERS` get in without the token. Requests must come to a `*.ts.net` name, so a web page open on the Mac can't reach the app through localhost.
+- An agent can do anything your user account can, within its permission mode, and anyone you let in can start one. Keep it on `serve`, and only list logins you trust.
+
+## Your data
+
+- Projects, chats, uploads, plots, logos and voice models: `~/.control-centre` (or `DATA_DIR`).
+- Logs: `~/Library/Logs/control-centre/` (`scripts/service.sh logs` follows them).
+- Claude Code's own sessions: `~/.claude`, as with any Claude Code use.
+
+`scripts/service.sh uninstall` removes the LaunchAgents and leaves your data. `tailscale serve reset` removes the Serve mapping.
+
+## Troubleshooting
+
+- `scripts/service.sh status` shows whether the service runs, answers, and which release is live.
+- **Blank or "not found" on the phone:** check `tailscale serve status` points at `http://127.0.0.1:4600`, and that the phone is on the same tailnet.
+- **Asked for a token on the phone:** your login isn't in `TAILSCALE_USERS`. Add it and restart.
+- **Agent fails at once:** run `claude` in a terminal to check you're logged in.
+- **After switching Node versions** (nvm), run `scripts/service.sh install` again: the service records the path to `node`.
+- **An agent can't see a folder:** see Protected folders above.
 
 ## Development
 
 ```bash
-npm run dev            # server with reload on :4600, Vite UI with hot reload on :5173
-FAKE_AGENT=1 npm run dev:server   # scripted agent that spends nothing, for UI work
+npm run dev                       # server with reload on :4600, Vite UI with hot reload on :5173
+FAKE_AGENT=1 npm run dev:server   # a scripted agent that spends nothing, for UI work
 npm run typecheck
 ```
 
+Agents can change the app from inside it: `scripts/service.sh deploy` typechecks, builds, checks the new build starts, then restarts once no agent is running. `CLAUDE.md` explains how the app works for them (and for you). Commits follow [Conventional Commits](https://www.conventionalcommits.org) (`feat:`, `fix:`, `docs:`…); `npm install` adds a commit-msg hook that checks them.
+
 ```
 server/src/
-  index.ts        routes, SSE stream, static UI
-  runs.ts         run manager: starts agents, maps SDK messages to events, approvals, stop
+  index.ts        routes, SSE streams, static UI
+  runs.ts         run manager: starts agents, maps SDK messages to events, approvals, queues, stop
+  brief.ts        what agents are told about their project
   projects.ts     project registry, folder discovery, git status
   auth.ts         Tailscale identity, optional token login and Bearer header
-  db.ts           SQLite schema (projects, runs, events, kv)
-  usage.ts        the subscription's session and weekly use, from each run's rate_limit_event
-  models.ts       the models and effort levels Claude Code offers, cached
-  icons.ts        project logos: the icons folder, detection in the repo, safe serving
-  agent.ts        SDK entry point (fake-agent.ts when FAKE_AGENT=1)
+  db.ts           SQLite schema
+  usage.ts, models.ts, icons.ts, stats.ts, uploads.ts
+  stt.ts, tts.ts, callengine.ts   speech for dictation and calls (server/voice/ holds the Python side)
 web/src/
-  shell.tsx       sidebar (a drawer on a phone), phone top bar, shared project and live-run data
-  pages/          Home, ProjectPage, ProjectSettings, ChatPage (and new chat), AddProject
-  transcript.tsx  turns a run's events into text, tool steps, approvals and the result
-  Composer.tsx    the message box: dictation, send or stop, permission mode, model
-  Usage.tsx       session and weekly usage: sidebar footer, phone overview, composer pills
-  ModelPicker.tsx model and effort, as in Claude Code's /model
-  Logo.tsx        the logo tile, same drawing as public/icon.svg
-  components.tsx  lists, monograms, status icons, select pills, markdown rendering
-scripts/service.sh  launchd install and management
+  shell.tsx       sidebar (a drawer on a phone), phone top bar
+  pages/          Home, ProjectPage, ProjectSettings, ChatPage, AddProject
+  transcript.tsx  a run's events as text, tool steps, approvals, questions and the result
+  Composer.tsx    the message box: dictation, images, send or stop, permission mode, model
+  Call.tsx, EngineCall.tsx        voice calls
+  ChatMenu.tsx    rename and delete chats
+scripts/
+  setup.sh        first-time setup
+  service.sh      launchd install, deploy, updates, voice, awake
 ```
 
 ## API for scripts
 
-Requests from your own tailnet devices through the `.ts.net` address need no credentials, so other machines can drive it, for example a Telegram bot on the Pi. Tagged devices and local scripts use `Authorization: Bearer <CONTROL_TOKEN>`, which the examples below include.
-
-A chat is a first run plus its follow-ups; its id is the first run's id.
+Requests from your tailnet devices through the `.ts.net` address need no credentials. Local scripts and tagged devices send `Authorization: Bearer <CONTROL_TOKEN>`. A chat is a first run plus its follow-ups; its id is the first run's id.
 
 ```bash
+URL=https://your-mac.your-tailnet.ts.net
 # Start a chat (returns the run; its chat_id is the chat)
-curl -X POST https://your-mac.your-tailnet.ts.net/api/runs \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+curl -X POST $URL/api/runs -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"projectId":"<id>","prompt":"Summarise what changed this week"}'
 
-# Follow up in it. Resumes the chat's session and keeps its permissions and model unless you pass them.
-curl -X POST .../api/runs -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"chatId":"<chatId>","prompt":"Now open a PR"}'
+# Send a message: joins the running agent at its next step, or starts the chat's next run
+curl -X POST $URL/api/chats/<chatId>/messages -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"text":"Now open a PR"}'
 
-# Follow one run (Server-Sent Events, closes when the run ends)
-curl -N -H "Authorization: Bearer $TOKEN" https://your-mac.your-tailnet.ts.net/api/runs/<runId>/events
+# Follow a chat (Server-Sent Events; resume with Last-Event-ID or ?after=<id>)
+curl -N -H "Authorization: Bearer $TOKEN" $URL/api/chats/<chatId>/events
 
-# Follow a whole chat (stays open as follow-ups join; resume with Last-Event-ID or ?after=<id>)
-curl -N -H "Authorization: Bearer $TOKEN" .../api/chats/<chatId>/events
-
-# Answer an approval: allow | allow_session | deny
-curl -X POST .../api/runs/<runId>/approvals/<approvalId> -H "Authorization: Bearer $TOKEN" \
+# Answer an approval: allow | allow_session | deny, or answer the agent's questions
+curl -X POST $URL/api/runs/<runId>/approvals/<approvalId> -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"decision":"allow"}'
+#   -d '{"decision":"answer","answers":{"<question text>":"<chosen label>"}}'
 ```
 
-Other endpoints: `GET /api/projects`, `POST /api/projects {path}`, `GET /api/projects/:id` (with its chats), `GET /api/chats/:id` (its runs), `GET /api/runs` (`?projectId=`, `?live=1`), `GET /api/runs/:id`, `POST /api/runs/:id/stop`, `GET /api/usage` (the subscription's session and weekly use, as the latest run reported it), `GET /api/models` (models and effort levels to offer), `GET /api/projects/:id/icon`. `POST /api/chats/:id/messages {text}` (joins the running agent at its next step, or starts the chat's next run), `DELETE /api/chats/:id/messages/:eventId` (cancels one still queued). `POST /api/runs` also takes `effort` (`low`, `medium`, `high`, `xhigh` or `max`).
+Also: `GET /api/projects`, `POST /api/projects {path}`, `GET /api/projects/:id` (with its chats), `GET /api/chats/:id`, `PATCH /api/chats/:id {title}`, `DELETE /api/chats/:id`, `POST /api/chats/:id/compact`, `GET /api/runs` (`?projectId=`, `?live=1`), `POST /api/runs/:id/stop`, `GET /api/usage`, `GET /api/models`, `GET /api/stats`. `POST /api/runs` also takes `chatId` (a follow-up), `profile`, `model` and `effort` (`low` to `max`).
 
-Project logos are found automatically (`branding/*logo*`, `public/favicon.svg`, `public/icon.svg`, `app/icon.svg`, `static/icon.svg`), or put one at `DATA_DIR/icons/<project-name>.svg`, or set a path in the project's settings.
-
-## Ideas for next steps
-
-- A push notification when a run needs approval or finishes (ntfy or Pushover from `runs.ts`).
-- Scheduled runs per project, such as a nightly dependency check.
-- A git diff view of what a run changed, with a commit button.
-- Running each task in its own git worktree so parallel agents in one repo don't collide.
+Project logos are found in the repo (`branding/*logo*`, `public/favicon.svg`, `public/icon.svg`, `app/icon.svg`, `static/icon.svg`), or put one at `DATA_DIR/icons/<project-name>.svg`, or set a path in the project's settings.

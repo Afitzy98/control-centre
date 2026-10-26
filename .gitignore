@@ -2,3 +2,8 @@ node_modules/
 dist/
 .env
 *.log
+.DS_Store
+
+# Personal: notes for your own agents, and Claude Code settings for this checkout only.
+CLAUDE.local.md
+.claude/settings.local.json
