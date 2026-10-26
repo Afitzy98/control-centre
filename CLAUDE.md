@@ -60,7 +60,7 @@ The server serves the UI from a copy of `dist/web` taken at startup (`server/src
 
 ## Commits and releases
 
-Commit or push only when the user asks, unless `CLAUDE.local.md` (gitignored, kept by whoever owns this checkout) says otherwise. Never force-push or rewrite `main`'s history. In a clone of someone else's repo, changes stay local: don't push them upstream.
+Commit or push only when the user asks, unless `CLAUDE.local.md` (gitignored, kept by whoever owns this checkout) says otherwise. Never force-push or rewrite `main`'s history.
 
 Personal settings never go in the repo: logins, tokens and project folders live in `.env` (from `.env.example`), projects, chats and logos in `DATA_DIR`, and notes for one person's agents in `CLAUDE.local.md`. `scripts/setup.sh` sets up a new Mac.
 
