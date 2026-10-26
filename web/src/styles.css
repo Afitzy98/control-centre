@@ -3208,6 +3208,133 @@ pre.out.failed {
   color: #ffd27a;
 }
 
+/* The agent's questions: options to tap, on the same amber sheet. */
+.approval-actions.two {
+  grid-template-columns: 1fr 1.6fr;
+}
+
+.question {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.question + .question {
+  margin-top: 10px;
+}
+
+.question legend {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0;
+  margin-bottom: 6px;
+}
+
+.question-tag {
+  align-self: flex-start;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(36, 26, 0, 0.14);
+  font: 600 11.5px/1.6 var(--font-mono);
+}
+
+.question-text {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.question-hint {
+  font-size: 13px;
+  color: rgba(36, 26, 0, 0.72);
+}
+
+.q-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.42);
+  color: var(--amber-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.q-option.on {
+  background: var(--amber-ink);
+  color: #ffd27a;
+}
+
+.q-option:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.q-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px rgba(36, 26, 0, 0.45);
+}
+
+.q-mark.multi {
+  border-radius: 6px;
+}
+
+.q-option.on .q-mark {
+  background: #ffd27a;
+  color: var(--amber-ink);
+  box-shadow: none;
+}
+
+.q-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.q-name {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.q-desc {
+  font-size: 13.5px;
+  line-height: 1.35;
+  opacity: 0.78;
+}
+
+/* The questions and answers in the step afterwards. */
+.asked {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+}
+
+.asked dt {
+  color: var(--text-2);
+  font-size: 13.5px;
+}
+
+.asked dd {
+  margin: 0;
+  font-weight: 600;
+}
+
 /* Hover only where there is a pointer that hovers: on a phone a tap would leave it lit. */
 @media (hover: hover) {
   .picker-row:hover {

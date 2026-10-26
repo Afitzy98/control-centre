@@ -270,8 +270,13 @@ app.post('/api/runs/:id/stop', async (req, res) => {
 
 app.post('/api/runs/:id/approvals/:approvalId', (req, res) => {
   const decision = req.body?.decision as ApprovalDecision;
-  if (!['allow', 'allow_session', 'deny'].includes(decision)) throw new ValidationError('Unknown decision');
-  const ok = runs.resolveApproval(req.params.id, req.params.approvalId, decision, req.body?.message);
+  if (!['allow', 'allow_session', 'deny', 'answer'].includes(decision)) throw new ValidationError('Unknown decision');
+  const answers = req.body?.answers;
+  if (decision === 'answer') {
+    const valid = answers && typeof answers === 'object' && !Array.isArray(answers) && Object.values(answers).every((a) => typeof a === 'string');
+    if (!valid) throw new ValidationError('Answers must map each question to a string');
+  }
+  const ok = runs.resolveApproval(req.params.id, req.params.approvalId, decision, req.body?.message, decision === 'answer' ? answers : undefined);
   if (!ok) return void res.status(409).json({ error: 'That approval is no longer pending' });
   res.json({ ok: true });
 });

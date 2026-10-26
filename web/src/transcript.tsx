@@ -19,6 +19,8 @@ export interface ToolItem {
   isError?: boolean;
   decision?: string;
   approvalId?: string;
+  /** What you answered, when the agent asked you questions. */
+  answers?: Record<string, string>;
 }
 
 export type Block =
@@ -119,7 +121,10 @@ export function buildTranscript(events: RunEvent[]) {
       case 'approval_resolved': {
         resolved.add(d.approvalId);
         const item = byApproval.get(d.approvalId);
-        if (item) item.decision = d.decision;
+        if (item) {
+          item.decision = d.decision;
+          item.answers = d.answers;
+        }
         break;
       }
       case 'result': {
@@ -158,6 +163,7 @@ const DECISION_LABEL: Record<string, string> = {
   allow: 'You allowed this',
   allow_session: 'You allowed this for the run',
   deny: 'You denied this',
+  answer: 'You answered',
 };
 
 /** `live`: the run is still going, so an unanswered step is in progress rather than cut off. */
@@ -342,6 +348,10 @@ export function Activity({ tools, base, live }: { tools: ToolItem[]; base?: stri
 
 /** A step in plain words: the tool's own description when it gave one, else what it did and to what. */
 function stepLabel(tool: ToolItem, base?: string) {
+  if (tool.name === 'AskUserQuestion') {
+    const questions: Question[] = tool.input?.questions ?? [];
+    return <span className="step-text">{questions.length === 1 ? `Asked you: ${questions[0].question}` : `Asked you ${questions.length} questions`}</span>;
+  }
   const own = tool.input?.description;
   if (typeof own === 'string' && own.trim() && tool.name !== 'TodoWrite') return <span className="step-text">{own}</span>;
   const { verb, target } = describeTool(tool.name, tool.input, base);
@@ -374,9 +384,13 @@ export function ToolRow({ tool, base, live }: { tool: ToolItem; base?: string; l
           <ChevronRight size={15} className="step-chev" aria-hidden />
         </summary>
         <div className="step-detail">
-          <ToolDetail name={tool.name} input={tool.input} base={base} captions={false} />
-          {tool.decision && <p className="muted small">{DECISION_LABEL[tool.decision]}</p>}
-          {tool.output !== undefined && <pre className={`out ${tool.isError ? 'failed' : ''}`}>{tool.output || '(no output)'}</pre>}
+          {tool.name === 'AskUserQuestion' ? (
+            <QuestionsAsked input={tool.input} answers={tool.answers} />
+          ) : (
+            <ToolDetail name={tool.name} input={tool.input} base={base} captions={false} />
+          )}
+          {tool.decision && !tool.answers && <p className="muted small">{DECISION_LABEL[tool.decision]}</p>}
+          {tool.output !== undefined && !tool.answers && <pre className={`out ${tool.isError ? 'failed' : ''}`}>{tool.output || '(no output)'}</pre>}
         </div>
       </details>
     </li>
@@ -433,6 +447,11 @@ export function ToolDetail({ name, input, base, captions = true }: { name: strin
 }
 
 export function ApprovalSheet({ runId, approval, base, pendingCount }: { runId: string; approval: Approval; base?: string; pendingCount: number }) {
+  if (approval.toolName === 'AskUserQuestion') return <QuestionSheet key={approval.approvalId} runId={runId} approval={approval} pendingCount={pendingCount} />;
+  return <ToolApprovalSheet runId={runId} approval={approval} base={base} pendingCount={pendingCount} />;
+}
+
+function ToolApprovalSheet({ runId, approval, base, pendingCount }: { runId: string; approval: Approval; base?: string; pendingCount: number }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   const [showNote, setShowNote] = useState(false);
@@ -490,6 +509,133 @@ export function ApprovalSheet({ runId, approval, base, pendingCount }: { runId: 
         </button>
         <button className="btn ap-allow" disabled={busy} onClick={() => decide('allow')}>
           Allow
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** One of the agent's questions (AskUserQuestion), with its 2 to 4 options. */
+interface Question {
+  question: string;
+  header?: string;
+  multiSelect?: boolean;
+  options: { label: string; description?: string; preview?: string }[];
+}
+
+/** The questions the agent asked, and what you answered, as a step shows them afterwards. */
+function QuestionsAsked({ input, answers }: { input: any; answers?: Record<string, string> }) {
+  const questions: Question[] = input?.questions ?? [];
+  return (
+    <dl className="asked">
+      {questions.map((q, i) => (
+        <div key={i}>
+          <dt>{q.question}</dt>
+          <dd>{answers?.[q.question] ?? q.options.map((o) => o.label).join(' · ')}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/**
+ * The agent's questions, to answer by tapping an option (or several, where it allows) or typing
+ * your own. The answers go back as the tool's input, which is how Claude Code reads them.
+ */
+function QuestionSheet({ runId, approval, pendingCount }: { runId: string; approval: Approval; pendingCount: number }) {
+  const questions: Question[] = approval.input?.questions ?? [];
+  const [picked, setPicked] = useState<string[][]>(() => questions.map(() => []));
+  const [own, setOwn] = useState<(string | null)[]>(() => questions.map(() => null));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const answerTo = (i: number) => [...picked[i], own[i]?.trim() ?? ''].filter(Boolean).join(', ');
+  const ready = questions.length > 0 && questions.every((_, i) => answerTo(i));
+
+  function pick(i: number, label: string) {
+    const multi = questions[i].multiSelect;
+    setPicked((p) => p.map((labels, j) => (j !== i ? labels : multi ? (labels.includes(label) ? labels.filter((l) => l !== label) : [...labels, label]) : [label])));
+    if (!multi) setOwn((o) => o.map((t, j) => (j === i ? null : t)));
+  }
+
+  function toggleOwn(i: number) {
+    const multi = questions[i].multiSelect;
+    setOwn((o) => o.map((t, j) => (j !== i ? t : t === null ? '' : multi ? null : t)));
+    if (!multi) setPicked((p) => p.map((labels, j) => (j === i ? [] : labels)));
+  }
+
+  async function send(decision: 'answer' | 'deny') {
+    setBusy(true);
+    setError(null);
+    try {
+      const answers = Object.fromEntries(questions.map((q, i) => [q.question, answerTo(i)]));
+      await api(`/runs/${runId}/approvals/${approval.approvalId}`, { body: decision === 'answer' ? { decision, answers } : { decision } });
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="approval questions" aria-label="The agent has a question">
+      <div className="approval-head">
+        <p className="approval-title">{questions.length === 1 ? 'A question for you' : `${questions.length} questions for you`}</p>
+        {pendingCount > 1 && <span className="approval-count">{pendingCount} waiting</span>}
+      </div>
+      <div className="approval-body">
+        {questions.map((q, i) => {
+          const preview = q.options.find((o) => picked[i].includes(o.label) && o.preview)?.preview;
+          return (
+            <fieldset className="question" key={i}>
+              <legend>
+                {q.header && <span className="question-tag">{q.header}</span>}
+                <span className="question-text">{q.question}</span>
+                {q.multiSelect && <span className="question-hint">Pick any that apply</span>}
+              </legend>
+              {q.options.map((o) => {
+                const on = picked[i].includes(o.label);
+                return (
+                  <button type="button" key={o.label} className={`q-option ${on ? 'on' : ''}`} aria-pressed={on} disabled={busy} onClick={() => pick(i, o.label)}>
+                    <span className={`q-mark ${q.multiSelect ? 'multi' : ''}`} aria-hidden>
+                      {on && <Check size={13} strokeWidth={3.2} />}
+                    </span>
+                    <span className="q-label">
+                      <span className="q-name">{o.label}</span>
+                      {o.description && <span className="q-desc">{o.description}</span>}
+                    </span>
+                  </button>
+                );
+              })}
+              <button type="button" className={`q-option ${own[i] !== null ? 'on' : ''}`} aria-pressed={own[i] !== null} disabled={busy} onClick={() => toggleOwn(i)}>
+                <span className={`q-mark ${q.multiSelect ? 'multi' : ''}`} aria-hidden>
+                  {own[i] !== null && <Check size={13} strokeWidth={3.2} />}
+                </span>
+                <span className="q-label">
+                  <span className="q-name">Something else</span>
+                </span>
+              </button>
+              {own[i] !== null && (
+                <textarea
+                  rows={2}
+                  value={own[i] ?? ''}
+                  onChange={(e) => setOwn((o) => o.map((t, j) => (j === i ? e.target.value : t)))}
+                  placeholder="Your answer"
+                  aria-label={`Your answer to: ${q.question}`}
+                  autoFocus
+                />
+              )}
+              {preview && <pre className="code">{preview}</pre>}
+            </fieldset>
+          );
+        })}
+      </div>
+      {error && <p className="error-text">{error}</p>}
+      <div className="approval-actions two">
+        <button className="btn ap-deny" disabled={busy} onClick={() => send('deny')}>
+          Skip
+        </button>
+        <button className="btn ap-allow" disabled={busy || !ready} onClick={() => send('answer')}>
+          {questions.length === 1 ? 'Send answer' : 'Send answers'}
         </button>
       </div>
     </section>

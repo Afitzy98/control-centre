@@ -13,7 +13,8 @@ import { APP_ROOT } from './config.js';
 // pace (default 900ms a step). A prompt that mentions "background" leaves work running after its
 // result, as Claude Code does with a background task, and wakes again when it finishes
 // (FAKE_AGENT_BACKGROUND_MS, default 10 minutes). One that mentions "chart" gets a reply with a chart,
-// a diagram and a picture by path, to try how they're drawn and opened. Each turn fills a fifth of a 1M context window
+// a diagram and a picture by path, to try how they're drawn and opened. One that mentions "question" asks
+// two (AskUserQuestion, one of them multi-select) and replies with the answers. Each turn fills a fifth of a 1M context window
 // (FAKE_AGENT_CONTEXT_STEP), and /compact brings it back down, so compaction can be tried too.
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -189,6 +190,52 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
     return reply;
   }
 
+  /** Asks the user two questions, as AskUserQuestion does, and says what came back. */
+  async function* questionTurn(): AsyncGenerator<SDKMessage, string> {
+    yield* say('Before I start, a couple of choices only you can make.');
+    const id = randomUUID();
+    const input = {
+      questions: [
+        {
+          question: 'Which database should the import write to?',
+          header: 'Database',
+          multiSelect: false,
+          options: [
+            { label: 'SQLite (Recommended)', description: 'One file next to the app, nothing to run.' },
+            { label: 'Postgres', description: 'The shared server, if others need the data.', preview: 'DATABASE_URL=postgres://localhost/import' },
+          ],
+        },
+        {
+          question: 'Which checks should run after it?',
+          header: 'Checks',
+          multiSelect: true,
+          options: [
+            { label: 'Row counts', description: 'Compare counts against the source.' },
+            { label: 'Duplicates', description: 'Look for repeated ids.' },
+            { label: 'Spot check', description: 'Print ten random rows.' },
+          ],
+        },
+      ],
+    };
+    yield* startMessage();
+    yield assistant([{ type: 'tool_use', id, name: 'AskUserQuestion', input }]);
+    const decision = options.canUseTool
+      ? await options.canUseTool('AskUserQuestion', input, { signal, suggestions: [], toolUseID: id } as never)
+      : { behavior: 'deny' as const, message: 'No way to ask' };
+    if (interrupted) return '';
+    const answers = decision?.behavior === 'allow' ? (decision.updatedInput as { answers?: Record<string, string> } | undefined)?.answers : undefined;
+    const output = answers
+      ? `User has answered your questions: ${Object.entries(answers).map(([q, a]) => `"${q}"="${a}"`).join(', ')}.`
+      : decision?.behavior === 'deny' ? decision.message : 'No answers came back';
+    yield toolResult(id, output, !answers);
+    await boundary(id);
+    const summary = answers
+      ? `Got it.\n\n${Object.entries(answers).map(([q, a]) => `- ${q} **${a}**`).join('\n')}`
+      : `No answers, so I'll go with SQLite and row counts. (${output})`;
+    yield* say(summary);
+    return summary;
+  }
+
   /** A turn on a voice call: short spoken sentences, a question back, one quick look at a file. */
   async function* voiceTurn(said: string): AsyncGenerator<SDKMessage, string> {
     yield* say(`Okay. You said ${said.slice(0, 80)}. Let me check one thing in the project.`);
@@ -228,6 +275,8 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
         ? voiceTurn(prompt.slice(voice[0].length))
         : /\bchart\b/i.test(prompt)
           ? picturesTurn()
+          : /\bquestions?\b/i.test(prompt)
+            ? questionTurn()
           : turn === 1
             ? firstTurn(prompt)
             : laterTurn(prompt);

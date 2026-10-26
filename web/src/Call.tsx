@@ -58,6 +58,8 @@ export function askAloud(approval: Approval, base?: string): string {
       return `Can I edit ${file || 'a file'}?`;
     case 'WebFetch':
       return 'Can I open a web page?';
+    case 'AskUserQuestion':
+      return (input?.questions ?? []).map((q: { question: string }) => q.question).join(' ');
     default:
       return `Can I use ${describeTool(approval.toolName, input).verb}?`;
   }

@@ -60,7 +60,11 @@ export interface ChatSummary {
   unread: number;
 }
 
-export type ApprovalDecision = 'allow' | 'allow_session' | 'deny';
+/** 'answer' replies to the agent's questions (AskUserQuestion) with the answers given. */
+export type ApprovalDecision = 'allow' | 'allow_session' | 'deny' | 'answer';
+
+/** Answers to AskUserQuestion: question text to the chosen label (several joined by ", "), or what was typed. */
+export type Answers = Record<string, string>;
 
 /** How full a session's context window is, measured as a turn ends. */
 export interface ContextReading {
@@ -73,7 +77,7 @@ export interface ContextReading {
 type CompactTrigger = 'auto' | 'manual' | 'limit';
 
 interface PendingApproval {
-  resolve: (decision: { decision: ApprovalDecision; message?: string }) => void;
+  resolve: (decision: { decision: ApprovalDecision; message?: string; answers?: Answers }) => void;
 }
 
 /** Options a message sent mid-run carries, used if it ends up starting a follow-up run. */
@@ -342,6 +346,10 @@ const SYSTEM_APPEND = [
   'For what those cannot draw (maps, images, dense scientific plots), render a PNG with a plotting library (matplotlib through `uv run --with matplotlib` works here),',
   'save it in the folder named by $CONTROL_CENTRE_PLOTS (or the project), and show it with markdown image syntax and its absolute path: ![what it shows](/absolute/path.png).',
 ].join(' ');
+
+const CALL_QUESTION =
+  "The user is on a voice call and can't see a question on screen. Ask it in your spoken reply instead, one short question at a time.";
+const SKIPPED_QUESTION = "The user chose not to answer these questions. Carry on with your best judgement, or ask in your reply if you can't.";
 
 function truncate(value: unknown, max = MAX_TEXT): unknown {
   if (typeof value === 'string') {
@@ -838,10 +846,10 @@ export class RunManager {
     }
   }
 
-  resolveApproval(runId: string, approvalId: string, decision: ApprovalDecision, message?: string): boolean {
+  resolveApproval(runId: string, approvalId: string, decision: ApprovalDecision, message?: string, answers?: Answers): boolean {
     const pending = this.active.get(runId)?.approvals.get(approvalId);
     if (!pending) return false;
-    pending.resolve({ decision, message });
+    pending.resolve({ decision, message, answers });
     return true;
   }
 
@@ -971,17 +979,28 @@ export class RunManager {
     signal: AbortSignal,
     suggestions?: PermissionUpdate[],
   ): Promise<PermissionResult> {
+    const asking = toolName === 'AskUserQuestion';
+    // A call has no screen to pick from: the agent asks out loud instead.
+    if (asking && this.callOn(run.chatId)) {
+      return Promise.resolve({ behavior: 'deny', message: CALL_QUESTION });
+    }
     const approvalId = randomUUID();
     this.emit(run, 'approval', { approvalId, toolName, input: truncate(input) });
     this.setStatus(run, 'waiting');
 
     return new Promise<PermissionResult>((resolve) => {
-      const finish = ({ decision, message }: { decision: ApprovalDecision; message?: string }) => {
+      const finish = ({ decision, message, answers }: { decision: ApprovalDecision; message?: string; answers?: Answers }) => {
         if (!run.approvals.delete(approvalId)) return;
-        this.emit(run, 'approval_resolved', { approvalId, decision });
+        this.emit(run, 'approval_resolved', { approvalId, decision, ...(answers && { answers }) });
         if (!run.stopping && run.approvals.size === 0) this.setStatus(run, 'running');
 
-        if (decision === 'deny') {
+        // The agent's questions are answered, not allowed: Claude Code reads the answers from the input.
+        if (asking) {
+          if (decision === 'answer' && answers) resolve({ behavior: 'allow', updatedInput: { ...input, answers } });
+          else resolve({ behavior: 'deny', message: message?.trim() || (decision === 'deny' ? SKIPPED_QUESTION : CALL_QUESTION) });
+          return;
+        }
+        if (decision === 'deny' || decision === 'answer') {
           resolve({ behavior: 'deny', message: message?.trim() || 'The user denied this from the control centre.' });
           return;
         }
