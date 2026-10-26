@@ -7,6 +7,7 @@ import { config } from './config.js';
 import { db } from './db.js';
 import { ValidationError, type Profile, type Project } from './projects.js';
 import { supportsAdaptiveThinking } from './models.js';
+import { projectBrief } from './brief.js';
 import { imageBlock, plotsDir } from './uploads.js';
 import { recordRateLimit } from './usage.js';
 
@@ -458,7 +459,8 @@ export class RunManager {
            FROM runs WHERE project_id = ? GROUP BY chat_id ORDER BY updated_at DESC LIMIT ?
          )
          SELECT c.chat_id AS id, c.turns, c.cost_usd, c.updated_at,
-           (SELECT prompt FROM runs WHERE chat_id = c.chat_id ORDER BY created_at LIMIT 1) AS title,
+           COALESCE((SELECT title FROM chat_titles WHERE chat_id = c.chat_id),
+                    (SELECT prompt FROM runs WHERE chat_id = c.chat_id ORDER BY created_at LIMIT 1)) AS title,
            (SELECT status FROM runs WHERE chat_id = c.chat_id ORDER BY created_at DESC LIMIT 1) AS status,
            (SELECT COALESCE(result, error) FROM runs WHERE chat_id = c.chat_id AND COALESCE(result, error) IS NOT NULL
             ORDER BY created_at DESC LIMIT 1) AS last_output,
@@ -467,6 +469,28 @@ export class RunManager {
       )
       .all(projectId, limit) as unknown as (Omit<ChatSummary, 'preview'> & { last_output: string | null })[];
     return rows.map(({ last_output, ...chat }) => ({ ...chat, preview: firstLine(last_output) }));
+  }
+
+  /** The name you gave a chat, or null if it goes by its first message. */
+  chatTitle(chatId: string): string | null {
+    return (db.prepare('SELECT title FROM chat_titles WHERE chat_id = ?').get(chatId) as { title: string } | undefined)?.title ?? null;
+  }
+
+  /** Names a chat; an empty title gives it back its first message as its name. */
+  renameChat(chatId: string, title: string): void {
+    if (!title) db.prepare('DELETE FROM chat_titles WHERE chat_id = ?').run(chatId);
+    else db.prepare('INSERT INTO chat_titles (chat_id, title) VALUES (?, ?) ON CONFLICT (chat_id) DO UPDATE SET title = excluded.title').run(chatId, title);
+  }
+
+  /** Deletes a chat: its runs, their events, its name and when you last saw it. Not while an agent works in it. */
+  deleteChat(chatId: string): void {
+    if ([...this.active.values()].some((run) => run.chatId === chatId)) {
+      throw new ValidationError('Stop the agent in this chat first');
+    }
+    db.prepare('DELETE FROM runs WHERE chat_id = ?').run(chatId);
+    db.prepare('DELETE FROM chat_titles WHERE chat_id = ?').run(chatId);
+    db.prepare('DELETE FROM chat_seen WHERE chat_id = ?').run(chatId);
+    this.calls.delete(chatId);
   }
 
   /** Unread runs in each project's chats. */
@@ -496,7 +520,7 @@ export class RunManager {
     const started = db.prepare('SELECT created_at FROM runs WHERE id = ?');
     return [...this.active.values()].map((run) => {
       const first = title.get(run.chatId) as { prompt: string } | undefined;
-      const line = (first?.prompt ?? '').split('\n').find((l) => l.trim())?.trim() ?? '';
+      const line = (this.chatTitle(run.chatId) ?? first?.prompt ?? '').split('\n').find((l) => l.trim())?.trim() ?? '';
       return {
         runId: run.id,
         chatId: run.chatId,
@@ -904,7 +928,8 @@ export class RunManager {
       cwd: project.path,
       abortController: active.abort,
       settingSources: ['user', 'project', 'local'], // loads CLAUDE.md and your Claude Code settings
-      systemPrompt: { type: 'preset', preset: 'claude_code', append: SYSTEM_APPEND },
+      // What the project is, and for a repo without a CLAUDE.md, what Claude Code wouldn't otherwise load.
+      systemPrompt: { type: 'preset', preset: 'claude_code', append: `${SYSTEM_APPEND}\n\n${projectBrief(project)}` },
       // The run's id lets `scripts/service.sh deploy` tell its own run from the others a restart waits on.
       // CONTROL_CENTRE_PLOTS: where it can save plots it shows in its reply (served by /api/files).
       env: { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: 'control-centre/0.1', CONTROL_CENTRE_RUN_ID: active.id, CONTROL_CENTRE_PLOTS: plotsDir() },

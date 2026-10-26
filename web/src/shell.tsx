@@ -3,7 +3,8 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { usePolled } from './api';
 import { ProjectIcon, Spinner, Unread } from './components';
 import { Brand, Logo } from './Logo';
-import type { Project, Run } from './types';
+import { useChatMenuTrigger } from './ChatMenu';
+import type { ChatSummary, Project, Run } from './types';
 import { MacStatsSide } from './MacStats';
 import { UsageMeters } from './Usage';
 
@@ -126,7 +127,7 @@ function Sidebar({ onClose }: { onClose: () => void }) {
                 key={r.id}
                 href={`#/c/${r.chat_id}`}
                 className={`side-row ${activeChatId === r.chat_id ? 'active' : ''}`}
-                title={`${r.project_name}: ${r.prompt}`}
+                title={`${r.project_name}: ${r.chat_title ?? r.prompt}`}
               >
                 <span className="side-icon">
                   <ProjectIcon project={project ?? { name: r.project_name ?? '?', general: false }} size={24} />
@@ -134,7 +135,7 @@ function Sidebar({ onClose }: { onClose: () => void }) {
                 </span>
                 <span className="side-label">
                   <span className="side-kicker">{r.project_name}</span>
-                  {r.prompt}
+                  {r.chat_title ?? r.prompt}
                 </span>
               </a>
               );
@@ -200,17 +201,7 @@ function ProjectRow({ project, active, activeChatId }: { project: Project; activ
       {chats.length > 0 && (
         <div className="side-chats">
           {chats.map((c) => (
-            <a
-              key={c.id}
-              href={`#/c/${c.id}`}
-              className={`side-chat ${c.id === activeChatId ? 'current' : ''}`}
-              aria-current={c.id === activeChatId ? 'page' : undefined}
-            >
-              <span className="one-line">{c.title}</span>
-              {c.status === 'running' && <Spinner size={13} className="side-spin" label="Working" />}
-              {c.status === 'waiting' && <span className="side-dot" aria-label="Needs you" />}
-              {c.id !== activeChatId && <Unread count={c.unread} />}
-            </a>
+            <SideChat key={c.id} chat={c} projectId={project.id} current={c.id === activeChatId} />
           ))}
           {all.length > chats.length && (
             <a href={`#/p/${project.id}`} className="side-chat side-all">
@@ -220,6 +211,19 @@ function ProjectRow({ project, active, activeChatId }: { project: Project; activ
         </div>
       )}
     </>
+  );
+}
+
+/** A chat under its project: right click or long press to rename or delete it. */
+function SideChat({ chat: c, projectId, current }: { chat: ChatSummary; projectId: string; current: boolean }) {
+  const menu = useChatMenuTrigger({ id: c.id, title: c.title, projectId });
+  return (
+    <a href={`#/c/${c.id}`} className={`side-chat ${current ? 'current' : ''}`} aria-current={current ? 'page' : undefined} {...menu}>
+      <span className="one-line">{c.title}</span>
+      {c.status === 'running' && <Spinner size={13} className="side-spin" label="Working" />}
+      {c.status === 'waiting' && <span className="side-dot" aria-label="Needs you" />}
+      {!current && <Unread count={c.unread} />}
+    </a>
   );
 }
 

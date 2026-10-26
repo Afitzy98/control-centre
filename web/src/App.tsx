@@ -8,6 +8,7 @@ import { ProjectPage } from './pages/ProjectPage';
 import { ProjectSettingsPage } from './pages/ProjectSettings';
 import { ShellProvider, TopBar } from './shell';
 import type { Run } from './types';
+import { ChatMenuHost } from './ChatMenu';
 import { LightboxHost } from './Lightbox';
 import { UpdateBanner } from './Update';
 
@@ -85,6 +86,7 @@ export function App() {
         {page}
       </main>
       <LightboxHost />
+      <ChatMenuHost />
     </ShellProvider>
   );
 }

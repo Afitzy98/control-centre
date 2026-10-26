@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, refreshAll, usePolled } from '../api';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Ellipsis } from 'lucide-react';
 import { Dots, Markdown, ProjectIcon, SelectPill, Skeleton, Spinner } from '../components';
 import { CallBar, carryCall, takeCall } from '../Call';
+import { openChatMenu } from '../ChatMenu';
 import { Composer } from '../Composer';
 import { ContextPill } from '../Context';
 import { modelName, useModels } from '../models';
@@ -169,9 +170,16 @@ export function ChatPage({ id }: { id: string }) {
 
   // Refresh the chat's runs whenever a run joins, changes status or ends.
   const changes = events.filter((e) => e.type === 'status' || e.type === 'end' || e.type === 'prompt').length;
+  // And when it's renamed (refreshAll), so its new name shows.
+  const [renamed, setRenamed] = useState(0);
+  useEffect(() => {
+    const bump = () => setRenamed((n) => n + 1);
+    window.addEventListener('cc:refresh', bump);
+    return () => window.removeEventListener('cc:refresh', bump);
+  }, []);
   useEffect(() => {
     api<Chat>(`/chats/${id}`).then(setChat, (e) => setError(e.message));
-  }, [id, changes]);
+  }, [id, changes, renamed]);
 
   const last = turns[turns.length - 1];
   const lastInfo = chat?.runs.find((r) => r.id === last?.runId);
@@ -262,19 +270,32 @@ export function ChatPage({ id }: { id: string }) {
 
   const base = chat?.project_path;
   const first = chat?.runs[0];
-  const title = first?.prompt ?? (events.find((e) => e.type === 'prompt')?.data.prompt as string | undefined) ?? '';
+  const title = chat?.title ?? first?.prompt ?? (events.find((e) => e.type === 'prompt')?.data.prompt as string | undefined) ?? '';
+  const openMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (!chat) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    openChatMenu({ id: chat.id, title, projectId: chat.project_id }, { x: r.right - 220, y: r.bottom + 4 });
+  };
+  const more = (
+    <button type="button" className="icon-btn" onClick={openMenu} aria-label="Rename or delete this chat" disabled={!chat}>
+      <Ellipsis size={22} />
+    </button>
+  );
   const started = first && `Started ${timeAgo(first.created_at).replace(/^now$/, 'just now')}`;
   // The model the latest run actually used, as its init event reported it.
   const ranWith = [...events].reverse().find((e) => e.type === 'init')?.data.model as string | undefined;
 
   return (
     <div className="chat">
-      <TopBar back={back} title={title} subtitle={chat && [chat.project_name, started].join(' · ')} />
+      <TopBar back={back} title={title} subtitle={chat && [chat.project_name, started].join(' · ')} actions={more} />
 
       <div className="thread">
         <header className="chat-head">
           <Crumb {...back} />
-          <h1 className="clamp-2">{title}</h1>
+          <div className="chat-title">
+            <h1 className="clamp-2">{title}</h1>
+            {more}
+          </div>
           {chat && lastRun && (
             <p className="page-meta">
               {chat.project_name} · {started} · {PROFILE_LABEL[lastRun.profile].name}

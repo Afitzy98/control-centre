@@ -159,7 +159,7 @@ app.get('/api/runs', (req, res) => {
   const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
   const live = req.query.live === '1' || req.query.live === 'true';
   const names = new Map(listProjects().map((p) => [p.id, p.name]));
-  res.json(runs.list({ projectId, live }).map((r) => ({ ...r, project_name: names.get(r.project_id) ?? '?' })));
+  res.json(runs.list({ projectId, live }).map((r) => ({ ...r, project_name: names.get(r.project_id) ?? '?', chat_title: runs.chatTitle(r.chat_id) })));
 });
 
 // Starts a run. Pass chatId to send a follow-up in an existing chat; projectId can then be left out.
@@ -202,11 +202,31 @@ app.get('/api/chats/:id', (req, res) => {
     project_id: chatRuns[0].project_id,
     project_name: project?.name ?? '?',
     project_path: project?.path,
+    // The name you gave it, if any; otherwise it goes by its first message.
+    title: runs.chatTitle(req.params.id),
     runs: chatRuns.map((r) => ({ ...r, active: runs.isActive(r.id) })),
     // How full the session's context is, as its latest turn left it.
     context: runs.chatContext(req.params.id),
     autoCompactPercent: config.autoCompactPercent,
   });
+});
+
+// Renames a chat; an empty title gives it back its first message as its name.
+app.patch('/api/chats/:id', (req, res) => {
+  if (!runs.chatRuns(req.params.id).length) return void res.status(404).json({ error: 'Chat not found' });
+  const title = req.body?.title;
+  if (typeof title !== 'string') throw new ValidationError('title must be a string');
+  const clean = title.replace(/\s+/g, ' ').trim();
+  if (clean.length > 200) throw new ValidationError('Keep the name under 200 characters');
+  runs.renameChat(req.params.id, clean);
+  res.json({ ok: true, title: clean || null });
+});
+
+// Deletes a chat and everything in it. Not while an agent is working in it.
+app.delete('/api/chats/:id', (req, res) => {
+  if (!runs.chatRuns(req.params.id).length) return void res.status(404).json({ error: 'Chat not found' });
+  runs.deleteChat(req.params.id);
+  res.json({ ok: true });
 });
 
 // You've opened the chat: what finished in it so far is no longer unread.

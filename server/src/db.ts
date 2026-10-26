@@ -90,6 +90,9 @@ const hadSeen = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND
 db.exec('CREATE TABLE IF NOT EXISTS chat_seen (chat_id TEXT PRIMARY KEY, seen_at INTEGER NOT NULL)');
 if (!hadSeen) db.prepare('INSERT OR IGNORE INTO chat_seen SELECT DISTINCT chat_id, ? FROM runs').run(Date.now());
 
+// A name you gave a chat; without one it's called by its first message.
+db.exec('CREATE TABLE IF NOT EXISTS chat_titles (chat_id TEXT PRIMARY KEY, title TEXT NOT NULL)');
+
 // Runs that were live when the service last stopped can't be picked up again.
 db.prepare(
   `UPDATE runs SET status = 'interrupted', finished_at = ? WHERE status IN ('running', 'waiting')`,

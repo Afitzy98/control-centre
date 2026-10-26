@@ -66,7 +66,7 @@ export function Home() {
               <ProjectIcon project={projects?.find((p) => p.id === r.project_id) ?? { name: r.project_name ?? '?', general: false }} size={36} />
               <div className="cell-body">
                 <p className="cell-kicker">{r.project_name}</p>
-                <p className="cell-title clamp-2">{r.prompt}</p>
+                <p className="cell-title clamp-2">{r.chat_title ?? r.prompt}</p>
               </div>
               <div className="cell-trail">
                 <span className="pill-waiting">Review</span>

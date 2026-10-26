@@ -2,7 +2,8 @@ import { MessageSquare, Settings, SquarePen } from 'lucide-react';
 import { usePolled } from '../api';
 import { ChatTrail, Empty, Group, PageTitle, ProjectIcon, Skeleton, Unread } from '../components';
 import { Crumb, TopBar } from '../shell';
-import type { Project } from '../types';
+import { useChatMenuTrigger } from '../ChatMenu';
+import type { ChatSummary, Project } from '../types';
 import { PROFILE_LABEL, shortPath, timeAgo } from '../util';
 
 export function ProjectPage({ id }: { id: string }) {
@@ -76,25 +77,31 @@ export function ProjectPage({ id }: { id: string }) {
 
       <Group title="Chats">
         {project.chats?.length ? (
-          project.chats.map((c) => (
-            <a key={c.id} href={`#/c/${c.id}`} className="cell flat">
-              <div className="cell-body">
-                <p className="cell-title clamp-2">{c.title}</p>
-                <p className="cell-line cell-meta">
-                  <span className="one-line">{c.preview ?? (c.status === 'running' ? 'Working…' : '')}</span>
-                  <span className="cell-time">{timeAgo(c.updated_at)}</span>
-                </p>
-              </div>
-              <div className="cell-trail">
-                <Unread count={c.unread} />
-                <ChatTrail status={c.status} />
-              </div>
-            </a>
-          ))
+          project.chats.map((c) => <ChatCell key={c.id} chat={c} projectId={id} />)
         ) : (
           <Empty icon={<MessageSquare size={24} />} title="No chats yet" />
         )}
       </Group>
     </div>
+  );
+}
+
+/** A chat in the list: right click or long press to rename or delete it. */
+function ChatCell({ chat: c, projectId }: { chat: ChatSummary; projectId: string }) {
+  const menu = useChatMenuTrigger({ id: c.id, title: c.title, projectId });
+  return (
+    <a href={`#/c/${c.id}`} className="cell flat chat-cell" {...menu}>
+      <div className="cell-body">
+        <p className="cell-title clamp-2">{c.title}</p>
+        <p className="cell-line cell-meta">
+          <span className="one-line">{c.preview ?? (c.status === 'running' ? 'Working…' : '')}</span>
+          <span className="cell-time">{timeAgo(c.updated_at)}</span>
+        </p>
+      </div>
+      <div className="cell-trail">
+        <Unread count={c.unread} />
+        <ChatTrail status={c.status} />
+      </div>
+    </a>
   );
 }

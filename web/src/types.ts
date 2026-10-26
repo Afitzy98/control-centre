@@ -15,6 +15,8 @@ export interface Run {
   chat_id: string;
   project_name?: string;
   project_path?: string;
+  /** In run lists: the name you gave its chat, if any. */
+  chat_title?: string | null;
   session_id: string | null;
   resumed_from: string | null;
   prompt: string;
@@ -80,6 +82,8 @@ export interface Chat {
   project_id: string;
   project_name: string;
   project_path?: string;
+  /** The name you gave it; null when it goes by its first message. */
+  title: string | null;
   runs: (Run & { active: boolean })[];
   context: ContextReading | null;
   /** The chat compacts when the agent finishes with its context at least this full; 0 is off. */
