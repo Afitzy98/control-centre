@@ -21,7 +21,7 @@ import {
   projectStatus,
   updateProject,
 } from './projects.js';
-import { CHAT_PAGE_RUNS, RunManager, type ApprovalDecision, type ChatEvent, type RunEvent, type TransientEvent } from './runs.js';
+import { CHAT_FIRST_RUNS, CHAT_PAGE_RUNS, RunManager, type ApprovalDecision, type ChatEvent, type RunEvent, type TransientEvent } from './runs.js';
 import { engineAvailable, engineVoices, offerCall, touchEngine, warmEngine } from './callengine.js';
 import { sttAvailable, transcribe, warmStt } from './stt.js';
 import { synthesize, voiceEngine, voiceReady, VOICES, warm } from './tts.js';
@@ -361,7 +361,7 @@ app.get('/api/chats/:id/events', (req, res) => {
   if (!runs.chatRuns(chatId).length) return void res.status(404).json({ error: 'Chat not found' });
 
   let lastSent = openEventStream(req, res);
-  const recent = !lastSent && req.query.recent === '1' ? runs.chatPage(chatId, CHAT_PAGE_RUNS).runIds : undefined;
+  const recent = !lastSent && req.query.recent === '1' ? runs.chatPage(chatId, CHAT_FIRST_RUNS).runIds : undefined;
   const send = (event: ChatEvent) => {
     if (event.id <= lastSent) return;
     lastSent = event.id;
@@ -384,6 +384,8 @@ app.get('/api/chats/:id/events', (req, res) => {
     if ('id' in event) send(event);
     else sendTransient(event);
   }
+  // Caught up: the client draws what's arrived in one go, already at the bottom.
+  res.write('event: ready\ndata: {}\n\n');
 
   keepAlive(res, () => {
     unsubscribe();

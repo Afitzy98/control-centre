@@ -45,21 +45,44 @@ function useChatEvents(id: string) {
   const [drafts, setDrafts] = useState<ReadonlyMap<string, Draft>>(new Map());
   // The latest lines of each background command, by task id: whole each time, never stored.
   const [outputs, setOutputs] = useState<ReadonlyMap<string, string>>(new Map());
+  // Whether the replay has arrived: until then nothing is drawn, so the chat opens whole, at its end.
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     setEvents([]);
     setDrafts(new Map());
     setOutputs(new Map());
+    setReady(false);
     const working = new Map<string, Draft>();
     const tails = new Map<string, string>();
+    // Stored events not drawn yet: the whole replay until it's caught up, then whatever came this frame.
+    let incoming: ChatEvent[] = [];
+    let caughtUp = false;
     let frame = 0;
-    // Deltas arrive many times a second: show them once per frame.
+    // Deltas arrive many times a second, and stored events in bursts: show them once per frame.
     const flush = () => {
       frame = 0;
+      if (incoming.length) {
+        const batch = incoming;
+        incoming = [];
+        setEvents((prev) => {
+          const after = prev.length ? prev[prev.length - 1].id : 0;
+          const fresh = batch.filter((e) => e.id > after);
+          return fresh.length ? [...prev, ...fresh] : prev;
+        });
+      }
       setDrafts(new Map(working));
       setOutputs(new Map(tails));
     };
-    const schedule = () => (frame ||= requestAnimationFrame(flush));
+    const schedule = () => caughtUp && (frame ||= requestAnimationFrame(flush));
+    const catchUp = () => {
+      if (caughtUp) return;
+      caughtUp = true;
+      flush();
+      setReady(true);
+    };
+    // A server that never says it's caught up still gets drawn.
+    const fallback = setTimeout(catchUp, 4000);
 
     // A long chat opens on its latest runs: earlier ones load from /history when asked for.
     const source = new EventSource(`/api/chats/${id}/events?recent=1`);
@@ -84,11 +107,14 @@ function useChatEvents(id: string) {
         return;
       }
       const event = data;
-      if (SETTLES.has(event.type) && working.delete(event.runId)) schedule();
-      setEvents((prev) => (prev.length && prev[prev.length - 1].id >= event.id ? prev : [...prev, event]));
+      if (SETTLES.has(event.type)) working.delete(event.runId);
+      incoming.push(event);
+      schedule();
     };
+    source.addEventListener('ready', catchUp);
     return () => {
       source.close();
+      clearTimeout(fallback);
       cancelAnimationFrame(frame);
     };
   }, [id]);
@@ -102,7 +128,7 @@ function useChatEvents(id: string) {
     });
   }
 
-  return { events, drafts, outputs, loadEarlier };
+  return { events, drafts, outputs, ready, loadEarlier };
 }
 
 /** The current time, ticking every second while `on`. */
@@ -119,18 +145,29 @@ function useNow(on: boolean): number {
 
 /**
  * Keeps the page scrolled to the bottom while you're near it: on open, and as output arrives.
- * Scrolling up to read stops it; `follow()` turns it back on.
+ * Only scrolling up by hand stops it (content growing, a picture loading, doesn't), and getting
+ * back to the bottom or `follow()` turns it back on.
  */
 function useStickToBottom(deps: unknown[]) {
   const stick = useRef(true);
+  const byHand = useRef(0);
   const toBottom = () => window.scrollTo(0, document.documentElement.scrollHeight);
 
   useEffect(() => {
+    const touched = () => (byHand.current = Date.now());
     const onScroll = () => {
-      stick.current = window.innerHeight + window.scrollY > document.documentElement.scrollHeight - 160;
+      const gap = document.documentElement.scrollHeight - window.innerHeight - window.scrollY;
+      if (gap < 80) stick.current = true;
+      // A fling keeps scrolling after the finger lifts.
+      else if (Date.now() - byHand.current < 1500) stick.current = false;
     };
+    const hand = ['wheel', 'touchmove', 'keydown', 'mousedown'] as const;
+    for (const type of hand) window.addEventListener(type, touched, { passive: true });
     window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+    return () => {
+      for (const type of hand) window.removeEventListener(type, touched);
+      window.removeEventListener('scroll', onScroll);
+    };
   }, []);
 
   useLayoutEffect(() => {
@@ -154,7 +191,7 @@ function useStickToBottom(deps: unknown[]) {
 export function ChatPage({ id }: { id: string }) {
   const [chat, setChat] = useState<Chat | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const { events, drafts, outputs, loadEarlier } = useChatEvents(id);
+  const { events, drafts, outputs, ready, loadEarlier } = useChatEvents(id);
   const [carried] = useState(() => takeCall(id));
   const [calling, setCalling] = useState(carried);
 
@@ -191,7 +228,7 @@ export function ChatPage({ id }: { id: string }) {
   const pending = active ? last.pendingApprovals[0] : undefined;
   const lastRun = chat?.runs[chat.runs.length - 1];
 
-  const follow = useStickToBottom([events.length, pending?.approvalId, active]);
+  const follow = useStickToBottom([events.length, ready, pending?.approvalId, active]);
 
   // What the model is doing between stored events: writing (the draft), thinking, or running a tool.
   const draft = active ? drafts.get(last.runId) : undefined;
@@ -214,13 +251,26 @@ export function ChatPage({ id }: { id: string }) {
   const earlier = chat && turns.length ? Math.max(0, chat.runs.findIndex((r) => r.id === turns[0].runId)) : 0;
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const anchor = useRef<number | null>(null);
+  // Scrolling near the top loads them, as chat apps do; the button is there if that can't.
+  const earlierRef = useRef<HTMLButtonElement>(null);
+  const showEarlierRef = useRef(showEarlier);
+  showEarlierRef.current = showEarlier;
+  useEffect(() => {
+    const el = earlierRef.current;
+    if (!ready || !el || loadingEarlier) return;
+    const observer = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && showEarlierRef.current(), {
+      rootMargin: '600px 0px 0px 0px',
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ready, earlier > 0, loadingEarlier]);
   useLayoutEffect(() => {
     if (anchor.current === null) return;
     window.scrollTo(0, document.documentElement.scrollHeight - anchor.current);
     anchor.current = null;
   }, [events]);
   async function showEarlier() {
-    if (!turns.length) return;
+    if (!turns.length || loadingEarlier) return;
     setLoadingEarlier(true);
     try {
       anchor.current = document.documentElement.scrollHeight - window.scrollY;
@@ -304,13 +354,19 @@ export function ChatPage({ id }: { id: string }) {
           )}
         </header>
 
-        {!events.length && <Skeleton rows={2} />}
-        {earlier > 0 && (
-          <button type="button" className="btn btn-small earlier" onClick={showEarlier} disabled={loadingEarlier}>
-            {loadingEarlier ? 'Loading…' : 'Show earlier messages'}
+        {!ready && <Skeleton rows={2} />}
+        {ready && earlier > 0 && (
+          <button ref={earlierRef} type="button" className="btn btn-small earlier" onClick={showEarlier} disabled={loadingEarlier}>
+            {loadingEarlier ? (
+              <>
+                <Spinner size={14} /> Loading earlier messages
+              </>
+            ) : (
+              'Show earlier messages'
+            )}
           </button>
         )}
-        {turns.map((run) => {
+        {ready && turns.map((run) => {
           const promptData = run.events.find((e) => e.type === 'prompt')?.data;
           // A run that only compacts has no message of yours to show.
           const prompt = promptData?.compact ? undefined : (promptData?.prompt as string | undefined);

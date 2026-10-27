@@ -268,6 +268,8 @@ interface EventRow {
 
 /** How many of a chat's runs it opens with, and how many more each "show earlier" brings. */
 export const CHAT_PAGE_RUNS = 10;
+/** How many runs a chat opens on: enough to fill a phone's screen, so it shows at once. */
+export const CHAT_FIRST_RUNS = 4;
 
 /**
  * An unread run (aliased `r`): it finished, done or failed, after you last opened its chat. Runs
