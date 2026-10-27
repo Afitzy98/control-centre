@@ -403,13 +403,17 @@ app.post('/api/uploads', express.raw({ type: Object.keys(IMAGE_TYPES), limit: '2
 app.get('/api/uploads/:id', (req, res) => {
   const upload = uploadFile(req.params.id);
   if (!upload) return void res.status(404).json({ error: 'Image not found' });
-  res.set({
-    'Content-Type': upload.type,
-    'Content-Security-Policy': 'sandbox',
-    'X-Content-Type-Options': 'nosniff',
-    'Cache-Control': 'private, max-age=31536000, immutable',
+  // DATA_DIR is usually a dot folder (~/.control-centre), which sendFile refuses unless told to.
+  // The headers go only on a file actually sent, so an error is never cached for a year as an image.
+  res.sendFile(upload.file, {
+    dotfiles: 'allow',
+    headers: {
+      'Content-Type': upload.type,
+      'Content-Security-Policy': 'sandbox',
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'private, max-age=31536000, immutable',
+    },
   });
-  res.sendFile(upload.file);
 });
 
 // A plot or picture an agent put in its reply, by its path on this Mac (see localImage).

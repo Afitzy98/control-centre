@@ -53,7 +53,8 @@ async function upload(blob: Blob): Promise<string> {
   return data.id as string;
 }
 
-export const uploadUrl = (id: string) => `/api/uploads/${encodeURIComponent(id)}`;
+// `?v=2` skips a broken reply a browser may have cached for a year before uploads were served from a dot folder.
+export const uploadUrl = (id: string) => `/api/uploads/${encodeURIComponent(id)}?v=2`;
 
 /** The images waiting to go with the next message. */
 export function useAttachments(max = 8) {

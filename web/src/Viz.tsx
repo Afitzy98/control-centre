@@ -1,5 +1,6 @@
 import { Expand } from 'lucide-react';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type Layout, layoutChart, WRAP_FN, wrapLabel } from './chartLayout';
 import { Dots } from './components';
 import { openLightbox } from './Lightbox';
 
@@ -34,14 +35,15 @@ export function Viz({ kind, source, done }: { kind: VizKind; source: string; don
   const ref = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [drawn, setDrawn] = useState(false);
+  const width = useWidth(ref, kind === 'chart');
 
   useEffect(() => {
     const el = ref.current;
-    if (!done || !el) return;
+    if (!done || !el || (kind === 'chart' && !width)) return;
     let cancelled = false;
     let cleanup = () => {};
     setError(null);
-    (kind === 'chart' ? drawChart(el, source) : drawDiagram(el, source))
+    (kind === 'chart' ? drawChart(el, source, width) : drawDiagram(el, source))
       .then((finalize) => {
         if (cancelled) return finalize();
         cleanup = finalize;
@@ -56,7 +58,7 @@ export function Viz({ kind, source, done }: { kind: VizKind; source: string; don
       cancelled = true;
       cleanup();
     };
-  }, [kind, source, done, scheme]);
+  }, [kind, source, done, scheme, width]);
 
   const what = kind === 'chart' ? 'chart' : 'diagram';
   const expand = () => {
@@ -91,6 +93,24 @@ export function Viz({ kind, source, done }: { kind: VizKind; source: string; don
       {kind === 'chart' && done && drawn && <ChartData source={source} />}
     </figure>
   );
+}
+
+/** The element's width (0 until known), followed only when `on` and only by changes of 16px or more, since a chart is laid out for it. */
+function useWidth(ref: RefObject<HTMLElement | null>, on: boolean) {
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!on || !el) return;
+    const measure = () => {
+      const now = el.clientWidth || 640;
+      setWidth((was) => (Math.abs(now - was) < 16 ? was : now));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ref, on]);
+  return width;
 }
 
 /** The chart's rows as a table, for reading exact values (and for screen readers). */
@@ -152,7 +172,7 @@ function chartConfig(): Spec {
     padding: 4,
     font,
     view: { stroke: null },
-    title: { color: text, font: token('--font-title'), fontSize: 15, fontWeight: 700, anchor: 'start', offset: 10, subtitleColor: text3, subtitleFont: font },
+    title: { color: text, font: token('--font-title'), fontSize: 15, fontWeight: 700, anchor: 'start', frame: 'bounds', offset: 10, subtitleColor: text3, subtitleFont: font },
     axis: {
       domainColor: lineStrong,
       gridColor: line,
@@ -189,10 +209,9 @@ function chartConfig(): Spec {
   };
 }
 
-/** Whether a spec lays out several views, which can't simply be stretched to the container. */
-const composite = (spec: Spec) => ['facet', 'repeat', 'concat', 'hconcat', 'vconcat'].some((k) => k in spec) || (spec.encoding as Spec | undefined)?.row !== undefined || (spec.encoding as Spec | undefined)?.column !== undefined;
+let wrapRegistered = false;
 
-async function drawChart(el: HTMLElement, source: string): Promise<() => void> {
+async function drawChart(el: HTMLElement, source: string, width: number): Promise<() => void> {
   let spec: Spec;
   try {
     spec = JSON.parse(source);
@@ -200,19 +219,35 @@ async function drawChart(el: HTMLElement, source: string): Promise<() => void> {
     throw new Error('the spec isn’t valid JSON');
   }
   if (!spec || typeof spec !== 'object' || Array.isArray(spec)) throw new Error('the spec isn’t a Vega-Lite object');
-  const { default: embed } = await import('vega-embed');
+  const [{ default: embed }, vega] = await Promise.all([import('vega-embed'), import('vega')]);
+  if (!wrapRegistered) {
+    vega.expressionFunction(WRAP_FN, wrapLabel);
+    wrapRegistered = true;
+  }
   const base = chartConfig();
-  const own = (spec.config as Spec | undefined) ?? {};
-  const config = { ...base, ...own, range: { ...(base.range as Spec), ...((own.range as Spec | undefined) ?? {}) } };
-  const fit = !composite(spec) && spec.width === undefined;
-  const themed: Spec = {
-    ...spec,
-    ...(fit ? { width: 'container', autosize: { type: 'fit-x', contains: 'padding' } } : {}),
-    background: 'transparent',
-    config,
+  const draw = (layout: Layout) => {
+    const own = (layout.spec.config as Spec | undefined) ?? {};
+    const config = { ...base, ...own, range: { ...(base.range as Spec), ...((own.range as Spec | undefined) ?? {}) } };
+    const themed: Spec = {
+      ...layout.spec,
+      ...(layout.composite ? {} : { width: 'container', autosize: { type: 'fit-x', contains: 'padding' } }),
+      background: 'transparent',
+      config,
+    };
+    return embed(el, themed as never, { actions: false, renderer: 'svg', mode: 'vega-lite', tooltip: { theme: 'custom' } });
   };
-  if (themed.height === undefined && !composite(spec)) themed.height = 220;
-  const result = await embed(el, themed as never, { actions: false, renderer: 'svg', mode: 'vega-lite', tooltip: { theme: 'custom' } });
+  let layout = layoutChart(spec, width);
+  let result = await draw(layout);
+  if (layout.composite) {
+    // Axes and legends take what room they need, so measure the first drawing and share out the difference.
+    const drawn = Number(el.querySelector('svg')?.getAttribute('width'));
+    const spare = Math.floor((width - drawn) / layout.columns);
+    if (drawn > 0 && Math.abs(spare) > 3) {
+      result.finalize();
+      layout = layoutChart(spec, width, Math.max(80, layout.cell + spare));
+      result = await draw(layout);
+    }
+  }
   return () => result.finalize();
 }
 

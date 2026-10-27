@@ -16,6 +16,7 @@ import { api } from './api';
 import { useAttachments } from './attachments';
 import { SelectPill, Spinner, syncAnimations } from './components';
 import type { Effort } from './models';
+import { openLightbox } from './Lightbox';
 import { ModelPicker } from './ModelPicker';
 import type { Profile } from './types';
 import { UsagePills } from './Usage';
@@ -446,7 +447,15 @@ export function Composer({
         <div className="attachments">
           {attachments.items.map((a) => (
             <div key={a.key} className={`attachment ${a.error ? 'failed' : ''}`} title={a.error}>
-              <img src={a.url} alt="" />
+              <button
+                type="button"
+                className="attachment-open"
+                onClick={() => openLightbox({ kind: 'image', src: a.url, alt: 'Attached image' })}
+                aria-label="Show this image full size"
+                title="Show full size"
+              >
+                <img src={a.url} alt="" />
+              </button>
               {!a.id && !a.error && (
                 <span className="attachment-busy">
                   <Spinner size={18} label="Uploading" />
