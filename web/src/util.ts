@@ -40,11 +40,6 @@ export function duration(ms: number | null | undefined): string {
   return `${Math.floor(s / 60)}m ${s % 60}s`;
 }
 
-export function cost(usd: number | null | undefined): string {
-  if (usd == null) return '';
-  return usd < 0.01 ? '<$0.01' : `$${usd.toFixed(2)}`;
-}
-
 /** Shows a path relative to the project folder, and the home folder as ~. */
 export function shortPath(p: string, base?: string): string {
   if (!p) return '';

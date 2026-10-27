@@ -6,7 +6,7 @@ import { Markdown, Spinner } from './components';
 import { openLightbox } from './Lightbox';
 import { EFFORT_LABEL, modelName, useModels, type Effort } from './models';
 import type { RunEvent } from './types';
-import { cost, describeTool, duration, shortPath } from './util';
+import { describeTool, duration, shortPath } from './util';
 
 // How a run's events read as a conversation: text, grouped tool calls, approvals and the result.
 
@@ -181,7 +181,7 @@ export function BlockView({ block, base, live = false, chatId }: { block: Block;
     case 'result': {
       const d = block.data;
       const ran = d.model ? `${modelName(d.model, models)}${d.effort ? `, ${(EFFORT_LABEL[d.effort as Effort] ?? d.effort).toLowerCase()} effort` : ''}` : '';
-      const stats = [ran, duration(d.durationMs), cost(d.costUsd), d.numTurns ? `${d.numTurns} turns` : ''].filter(Boolean);
+      const stats = [ran, duration(d.durationMs), d.numTurns ? `${d.numTurns} turns` : ''].filter(Boolean);
       if (d.isError) {
         return (
           <div className="callout bad">
