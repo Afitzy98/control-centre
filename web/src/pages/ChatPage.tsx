@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, refreshAll, usePolled } from '../api';
-import { ChevronRight, Ellipsis } from 'lucide-react';
+import { ChevronRight, Ellipsis, ListChecks } from 'lucide-react';
 import { Dots, Markdown, ProjectIcon, SelectPill, Skeleton, Spinner } from '../components';
 import { CallBar, carryCall, takeCall } from '../Call';
 import { openChatMenu } from '../ChatMenu';
@@ -9,7 +9,8 @@ import { ContextPill } from '../Context';
 import { modelName, useModels } from '../models';
 import { Crumb, TopBar, useShell } from '../shell';
 import { ApprovalSheet, BlockView, buildTranscript, SentImages } from '../transcript';
-import type { Chat, ChatEvent, ContextReading, Project, Run, RunStatus } from '../types';
+import type { Chat, ChatEvent, ContextReading, Project, Run, RunStatus, Task } from '../types';
+import { taskHref, taskLabel } from '../Tasks';
 import { isLive, PROFILE_LABEL, STATUS_LABEL, timeAgo } from '../util';
 
 /** What the model is writing now, before it's stored: a summary of its thinking, or the text itself. */
@@ -354,6 +355,11 @@ export function ChatPage({ id }: { id: string }) {
           )}
         </header>
 
+        {chat?.task && (
+          <a href={taskHref(chat.task)} className="task-chip">
+            <ListChecks size={15} strokeWidth={2.4} /> {/^\d+$/.test(chat.task.ref) ? `Task #${chat.task.ref}` : 'From a task'}
+          </a>
+        )}
         {!ready && <Skeleton rows={2} />}
         {ready && earlier > 0 && (
           <button ref={earlierRef} type="button" className="btn btn-small earlier" onClick={showEarlier} disabled={loadingEarlier}>
@@ -579,11 +585,19 @@ const SUGGESTIONS = {
 
 const NO_DRAFTS: ReadonlyMap<string, Draft> = new Map();
 
-export function NewChatPage({ projectId }: { projectId: string }) {
-  const { data: project, error } = usePolled<Project>(`/projects/${projectId}`, 0);
+/** A new chat, in a project, or about one of its tasks (the agent is told what the task says). */
+export function NewChatPage({ projectId, taskRef }: { projectId: string; taskRef?: string }) {
+  const { data: project, error: projectError } = usePolled<Project>(`/projects/${projectId}`, 0);
+  const { data: task, error: taskError } = usePolled<Task>(taskRef ? `/tasks/${projectId}/${taskRef}` : null, 0);
   const { projects } = useShell();
   const [calling, setCalling] = useState(false);
-  const back = { href: `#/p/${projectId}`, label: project?.name ?? 'Project' };
+  const error = projectError ?? taskError;
+  const back = task ? { href: taskHref(task), label: 'Task' } : { href: `#/p/${projectId}`, label: project?.name ?? 'Project' };
+  // Started from a task, the box starts with a line naming it (the chat's title), to send or add to.
+  const draftKey = taskRef ? `cc:draft:task:${projectId}:${taskRef}` : `cc:draft:new:${projectId}`;
+  if (task && localStorage.getItem(draftKey) === null) {
+    localStorage.setItem(draftKey, `Work on ${taskLabel(task) ? `${taskLabel(task)}: ` : 'this task: '}${task.title}`);
+  }
 
   return (
     <div className="chat">
@@ -591,7 +605,24 @@ export function NewChatPage({ projectId }: { projectId: string }) {
       <div className="thread">
         <Crumb {...back} />
         {error && <p className="error-text">{error}</p>}
-        {project && (
+        {project && task && (
+          <div className="new-hero">
+            <ProjectIcon project={project} size={56} />
+            <h1>Start on this task</h1>
+            <a href={taskHref(task)} className="task-card">
+              <span className="task-card-kicker">
+                {project.general ? 'General' : project.name}
+                {taskLabel(task) && ` · ${taskLabel(task)}`}
+              </span>
+              <span className="task-card-title clamp-2">{task.title}</span>
+            </a>
+            <p className="muted">
+              The agent gets the task’s description{task.comments ? ' and comments' : ''} with your message
+              {task.source === 'github' ? ', and closes the issue with “Fixes” when it commits the work.' : '.'}
+            </p>
+          </div>
+        )}
+        {project && !taskRef && (
           <div className="new-hero">
             <ProjectIcon project={project} size={56} />
             <h1>{project.general ? 'What do you need?' : 'What should the agent do?'}</h1>
@@ -619,7 +650,7 @@ export function NewChatPage({ projectId }: { projectId: string }) {
           active={false}
           title={project.general ? 'General' : project.name}
           onSend={async (text) => {
-            const run = await api<Run>('/runs', { body: { projectId, prompt: text, voice: true } });
+            const run = await api<Run>('/runs', { body: { projectId, prompt: text, voice: true, task: taskRef } });
             // The call carries on in the new chat.
             carryCall(run.chat_id);
             window.location.replace(`#/c/${run.chat_id}`);
@@ -628,18 +659,18 @@ export function NewChatPage({ projectId }: { projectId: string }) {
         />
       )}
       <div className="dock">
-        {project && !calling && (
+        {project && (!taskRef || task) && !calling && (
           <Composer
-            key={projectId}
+            key={draftKey}
             onCall={() => setCalling(true)}
-            draftKey={`cc:draft:new:${projectId}`}
+            draftKey={draftKey}
             profile={project.profile}
             model={project.model}
             placeholder={project.general ? 'Ask anything' : 'Describe the task'}
             autoFocus
-            suggestions={project.general ? SUGGESTIONS.general : SUGGESTIONS.project}
+            suggestions={taskRef ? undefined : project.general ? SUGGESTIONS.general : SUGGESTIONS.project}
             onSend={async ({ prompt, images, profile, model, effort }) => {
-              const run = await api<Run>('/runs', { body: { projectId, prompt, images, profile, model, effort } });
+              const run = await api<Run>('/runs', { body: { projectId, prompt, images, profile, model, effort, task: taskRef } });
               // Replace, so Back from the chat returns to the project rather than this empty screen.
               window.location.replace(`#/c/${run.chat_id}`);
             }}

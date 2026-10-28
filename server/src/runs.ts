@@ -201,6 +201,8 @@ interface ActiveRun {
   voice: boolean;
   /** Images attached to the first prompt. */
   images?: string[];
+  /** Told to the agent ahead of the first prompt, not shown in the chat. */
+  note?: string;
   /** The message being streamed, and its block in progress. */
   messageId?: string;
   draft: Draft | null;
@@ -660,6 +662,8 @@ export class RunManager {
       images?: string[];
       /** Only compact the chat: the follow-up's prompt is /compact. */
       compact?: boolean;
+      /** Context only the agent sees, ahead of the first prompt (the task a chat was started from). */
+      note?: string;
     } = {},
   ): Run {
     if (!prompt.trim() && !opts.images?.length) throw new ValidationError('Prompt is empty');
@@ -717,6 +721,7 @@ export class RunManager {
       late: [],
       voice: Boolean(opts.voice),
       images: opts.images,
+      note: opts.note,
       compactRun: Boolean(opts.compact),
       background: [],
       outputs: new Map(),
@@ -1270,7 +1275,7 @@ export class RunManager {
     let finalStatus: RunStatus = 'done';
     try {
       if (active.compactRun) this.sendCompact(active, 'manual');
-      else active.input.push(randomUUID(), forAgent(run.prompt, active.voice), active.images);
+      else active.input.push(randomUUID(), `${active.note ? `${active.note}\n\n` : ''}${forAgent(run.prompt, active.voice)}`, active.images);
       active.query = this.startAgent(active.input, this.buildOptions(active, project, run));
       for await (const message of active.query) {
         this.handleMessage(active, run, message);

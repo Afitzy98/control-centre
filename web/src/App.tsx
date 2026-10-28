@@ -6,6 +6,8 @@ import { Home } from './pages/Home';
 import { Login } from './pages/Login';
 import { ProjectPage } from './pages/ProjectPage';
 import { ProjectSettingsPage } from './pages/ProjectSettings';
+import { TaskPage } from './pages/TaskPage';
+import { TasksPage } from './pages/TasksPage';
 import { ShellProvider, TopBar } from './shell';
 import type { Run } from './types';
 import { ChatMenuHost } from './ChatMenu';
@@ -72,11 +74,13 @@ export function App() {
   const [section, id, sub] = route;
   let page;
   if (section === 'c' && id) page = <ChatPage key={id} id={id} />;
-  else if (section === 'p' && id && sub === 'new') page = <NewChatPage key={id} projectId={id} />;
+  else if (section === 'p' && id && sub === 'new') page = <NewChatPage key={route.join('/')} projectId={id} taskRef={route[3]} />;
   else if (section === 'p' && id && sub === 'settings') page = <ProjectSettingsPage key={id} id={id} />;
   else if (section === 'p' && id) page = <ProjectPage key={id} id={id} />;
   else if (section === 'r' && id) page = <RunRedirect key={id} id={id} />;
   else if (section === 'add') page = <AddProject />;
+  else if (section === 'tasks') page = <TasksPage key={id ?? 'all'} projectId={id ?? null} />;
+  else if (section === 't' && id && sub) page = <TaskPage key={`${id}/${sub}`} projectId={id} taskRef={sub} />;
   else page = <Home />;
 
   return (

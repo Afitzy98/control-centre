@@ -1,10 +1,11 @@
-import { MessageSquare, Settings, SquarePen } from 'lucide-react';
+import { ListChecks, MessageSquare, Settings, SquarePen } from 'lucide-react';
 import { usePolled } from '../api';
 import { ChatTrail, Empty, Group, PageTitle, ProjectIcon, Skeleton, Unread } from '../components';
 import { Crumb, TopBar } from '../shell';
 import { useChatMenuTrigger } from '../ChatMenu';
 import type { ChatSummary, Project } from '../types';
 import { PROFILE_LABEL, shortPath, timeAgo } from '../util';
+import { TaskRow, useTaskList } from '../Tasks';
 
 export function ProjectPage({ id }: { id: string }) {
   const { data: project, error } = usePolled<Project>(`/projects/${id}`, 4000);
@@ -75,6 +76,8 @@ export function ProjectPage({ id }: { id: string }) {
         </p>
       )}
 
+      <ProjectTasks projectId={id} />
+
       <Group title="Chats">
         {project.chats?.length ? (
           project.chats.map((c) => <ChatCell key={c.id} chat={c} projectId={id} />)
@@ -103,5 +106,39 @@ function ChatCell({ chat: c, projectId }: { chat: ChatSummary; projectId: string
         <ChatTrail status={c.status} />
       </div>
     </a>
+  );
+}
+
+const PROJECT_TASKS = 5;
+
+/** The project's open tasks, the newest few, with the way to the rest. */
+function ProjectTasks({ projectId }: { projectId: string }) {
+  const { tasks, toggle } = useTaskList(projectId, 'open');
+  if (!tasks) return null;
+  const all = `#/tasks/${projectId}`;
+  return (
+    <Group
+      title="Tasks"
+      action={
+        tasks.length > 0 && (
+          <a href={all} className="group-link">
+            {tasks.length > PROJECT_TASKS ? `All ${tasks.length}` : 'All tasks'}
+          </a>
+        )
+      }
+    >
+      {tasks.length ? (
+        tasks.slice(0, PROJECT_TASKS).map((t) => <TaskRow key={t.ref} task={t} onToggle={toggle} />)
+      ) : (
+        <a href={all} className="cell flat cell-add">
+          <span className="add-tile">
+            <ListChecks size={19} strokeWidth={2.2} />
+          </span>
+          <div className="cell-body">
+            <p className="cell-title">Add a task</p>
+          </div>
+        </a>
+      )}
+    </Group>
   );
 }

@@ -1,13 +1,16 @@
-import { FolderPlus, FolderOpen, Plus, SquarePen } from 'lucide-react';
+import { FolderPlus, FolderOpen, ListChecks, Plus, SquarePen } from 'lucide-react';
 import { Chevron, syncAnimations, Empty, Group, PageTitle, ProjectIcon, Skeleton, StatusIcon, Unread } from '../components';
 import { TopBar, useShell } from '../shell';
 import type { Project } from '../types';
 import { MacStatsCard } from '../MacStats';
 import { UsageMeters } from '../Usage';
 import { shortPath, timeAgo } from '../util';
+import { useTaskCounts } from '../Tasks';
 
 export function Home() {
   const { projects, projectsError: error, live } = useShell();
+  const taskCounts = useTaskCounts();
+  const openTasks = Object.values(taskCounts ?? {}).reduce((n, c) => n + c, 0);
 
   const waiting = live?.filter((r) => r.status === 'waiting') ?? [];
   const working = live?.filter((r) => r.status === 'running') ?? [];
@@ -78,10 +81,22 @@ export function Home() {
 
       {!projects && !error && <Skeleton rows={4} />}
 
-      {general && (
+      {projects && (
         <div className="group">
           <div className="group-body">
-            <ProjectRow project={general} />
+            {general && <ProjectRow project={general} />}
+            <a href="#/tasks" className="cell">
+              <span className="add-tile task-tile">
+                <ListChecks size={21} strokeWidth={2.2} />
+              </span>
+              <div className="cell-body">
+                <p className="cell-title">Tasks</p>
+                <p className="cell-meta one-line">{taskCounts ? (openTasks ? `${openTasks} open` : 'Nothing pending') : ' '}</p>
+              </div>
+              <div className="cell-trail">
+                <Chevron />
+              </div>
+            </a>
           </div>
         </div>
       )}

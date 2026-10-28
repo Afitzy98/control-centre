@@ -88,6 +88,8 @@ export interface Chat {
   context: ContextReading | null;
   /** The chat compacts when the agent finishes with its context at least this full; 0 is off. */
   autoCompactPercent: number;
+  /** The task it was started from. */
+  task: { projectId: string; ref: string } | null;
 }
 
 export interface DiscoveredFolder {
@@ -130,4 +132,41 @@ export interface RunEvent {
 
 export interface ChatEvent extends RunEvent {
   runId: string;
+}
+
+export type TaskState = 'open' | 'closed';
+
+/** Pending work in a project: an issue in its GitHub repo, or kept here when it has none. */
+export interface Task {
+  projectId: string;
+  /** The issue number, or "l" and the local id. */
+  ref: string;
+  source: 'github' | 'local';
+  number: number | null;
+  repo: string | null;
+  title: string;
+  body: string;
+  state: TaskState;
+  labels: string[];
+  url: string | null;
+  author: string | null;
+  comments: number;
+  createdAt: number;
+  updatedAt: number;
+  closedAt: number | null;
+  /** Chats started from it, newest first. */
+  chats: { id: string; status: RunStatus }[];
+}
+
+export interface TaskComment {
+  author: string | null;
+  body: string;
+  createdAt: number;
+  url: string | null;
+}
+
+export interface TaskList {
+  tasks: Task[];
+  /** Where each project's tasks come from: its GitHub repo, or here (null), and why they couldn't be read. */
+  sources: { projectId: string; repo: string | null; error?: string }[];
 }

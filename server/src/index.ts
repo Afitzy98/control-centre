@@ -28,6 +28,7 @@ import { synthesize, voiceEngine, voiceReady, VOICES, warm } from './tts.js';
 import { checkImages, IMAGE_TYPES, localImage, saveUpload, uploadFile } from './uploads.js';
 import { readStats } from './stats.js';
 import { readUsage } from './usage.js';
+import { chatTask, createTask, deleteTask, getTask, linkChat, listTasks, NotFound, openCounts, taskNote, updateTask, type TaskState } from './tasks.js';
 
 ensureGeneralProject();
 fillMissingIcons();
@@ -151,6 +152,44 @@ app.delete('/api/projects/:id', (req, res) => {
   res.json({ ok: true });
 });
 
+// --- Tasks: each project's GitHub issues, or tasks kept here for a project with no GitHub repo ---
+
+const taskProject = (id: unknown) => {
+  const project = typeof id === 'string' ? getProject(id) : undefined;
+  if (!project) throw new ValidationError('Project not found');
+  return project;
+};
+
+app.get('/api/tasks', async (req, res) => {
+  const state: TaskState = req.query.state === 'closed' ? 'closed' : 'open';
+  const projects = typeof req.query.projectId === 'string' ? [taskProject(req.query.projectId)] : listProjects();
+  res.json(await listTasks(projects, state));
+});
+
+// Open tasks per project, from what's already been read: for the counts beside Tasks.
+app.get('/api/tasks/counts', async (_req, res) => {
+  res.json(await openCounts(listProjects()));
+});
+
+app.post('/api/tasks', async (req, res) => {
+  const { projectId, title, body } = req.body ?? {};
+  res.status(201).json(await createTask(taskProject(projectId), { title, body }));
+});
+
+app.get('/api/tasks/:projectId/:ref', async (req, res) => {
+  res.json(await getTask(taskProject(req.params.projectId), req.params.ref));
+});
+
+app.patch('/api/tasks/:projectId/:ref', async (req, res) => {
+  const { title, body, state } = req.body ?? {};
+  res.json(await updateTask(taskProject(req.params.projectId), req.params.ref, { title, body, state }));
+});
+
+app.delete('/api/tasks/:projectId/:ref', (req, res) => {
+  deleteTask(taskProject(req.params.projectId), req.params.ref);
+  res.json({ ok: true });
+});
+
 app.get('/api/discover', (_req, res) => {
   res.json(discoverFolders());
 });
@@ -163,8 +202,8 @@ app.get('/api/runs', (req, res) => {
 });
 
 // Starts a run. Pass chatId to send a follow-up in an existing chat; projectId can then be left out.
-app.post('/api/runs', (req, res) => {
-  const { projectId, prompt, chatId, profile, model, effort, voice, images } = req.body ?? {};
+app.post('/api/runs', async (req, res) => {
+  const { projectId, prompt, chatId, profile, model, effort, voice, images, task: taskRef } = req.body ?? {};
   if (chatId !== undefined && typeof chatId !== 'string') throw new ValidationError('chatId must be a string');
   const chatProjectId = chatId ? runs.chatRuns(chatId)[0]?.project_id : undefined;
   if (chatId && !chatProjectId) throw new ValidationError('Chat not found');
@@ -175,6 +214,9 @@ app.post('/api/runs', (req, res) => {
   if (effort !== undefined && effort !== null && effort !== '' && !EFFORTS.includes(effort)) {
     throw new ValidationError('Unknown effort level');
   }
+  // A new chat started from a task: the agent is told what the task says, and the task lists the chat.
+  if (taskRef !== undefined && (typeof taskRef !== 'string' || chatId)) throw new ValidationError('task must be a task ref, for a new chat');
+  const task = taskRef ? await getTask(project, taskRef) : null;
   const run = runs.start(project, String(prompt ?? ''), {
     chatId: chatId || undefined,
     profile,
@@ -182,7 +224,9 @@ app.post('/api/runs', (req, res) => {
     effort: effort === undefined ? undefined : effort || null,
     voice: voice === true,
     images: checkImages(images),
+    note: task ? taskNote(task) : undefined,
   });
+  if (task) linkChat(run.chat_id, project.id, task.ref);
   res.status(201).json(run);
 });
 
@@ -208,6 +252,8 @@ app.get('/api/chats/:id', (req, res) => {
     // How full the session's context is, as its latest turn left it.
     context: runs.chatContext(req.params.id),
     autoCompactPercent: config.autoCompactPercent,
+    // The task it was started from, if any.
+    task: chatTask(req.params.id),
   });
 });
 
@@ -531,6 +577,7 @@ if (webDir) {
 
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   if (err instanceof ValidationError) return void res.status(400).json({ error: err.message });
+  if (err instanceof NotFound) return void res.status(404).json({ error: err.message });
   console.error(err);
   res.status(500).json({ error: err instanceof Error ? err.message : 'Server error' });
 });

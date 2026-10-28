@@ -270,6 +270,8 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
         prompt = await nextPrompt();
         continue;
       }
+      // A chat started from a task carries the task ahead of what you wrote; the script answers your words.
+      prompt = prompt.replace(/^<task>.*?<\/task>\s*/s, '');
       const voice = /^<voice-call>.*?<\/voice-call>\s*(?:<cut-off>.*?<\/cut-off>\s*)?/s.exec(prompt);
       const summary = yield* voice
         ? voiceTurn(prompt.slice(voice[0].length))
