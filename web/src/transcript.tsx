@@ -268,7 +268,15 @@ export function SentImages({ ids }: { ids: string[] }) {
             openLightbox({ kind: 'image', src: uploadUrl(id), alt: 'Attached image' });
           }}
         >
-          <img src={uploadUrl(id)} alt="Attached image" loading="lazy" />
+          <img
+            src={uploadUrl(id)}
+            alt="Attached image"
+            loading="lazy"
+            onLoad={(e) => {
+              const img = e.currentTarget;
+              if (img.naturalHeight) img.style.setProperty('--ar', String(img.naturalWidth / img.naturalHeight));
+            }}
+          />
         </a>
       ))}
     </div>
