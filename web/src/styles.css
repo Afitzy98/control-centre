@@ -2536,6 +2536,21 @@ pre.out.failed {
   font-weight: 600;
 }
 
+.flagged-rephrase {
+  margin-top: 10px;
+}
+
+.flagged-details {
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.flagged-details summary {
+  min-height: 28px;
+  cursor: pointer;
+}
+
 .working {
   display: flex;
   align-items: center;

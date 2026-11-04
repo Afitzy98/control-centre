@@ -22,6 +22,7 @@ const msg = (m: Record<string, unknown>) => m as unknown as SDKMessage;
 const WINDOW = 1_000_000;
 /** Context used per session, kept across runs as a resumed session keeps its history. */
 const contextUsed = new Map<string, number>();
+const flaggedSessions = new Set<string>();
 
 const textOf = (m: SDKUserMessage) =>
   typeof m.message.content === 'string'
@@ -258,6 +259,14 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
         yield msg({ type: 'rate_limit_event', session_id: sessionId, rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', resetsAt: hours(3), unifiedWindows: { five_hour: { utilization: 0.12, resetsAt: hours(3) }, seven_day: { utilization: 0.18, resetsAt: hours(80) } } } });
       }
       await sleep(300);
+      // Claude's safeguards flag a session once, and every resume of it after that.
+      if (/\bsafeguards\b/i.test(prompt)) flaggedSessions.add(sessionId);
+      if (flaggedSessions.has(sessionId)) {
+        const error = `API Error: Opus 5.5 (1M context)'s safeguards flagged this session (https://www.anthropic.com/legal/aup). Claude Code can't respond to your last message with Opus 5.5 (1M context).\n\nTry rephrasing the request in a new session or change your model.\n\nDetails: \`[cyber]\`\n\nRequest ID: req_fake`;
+        yield assistant([{ type: 'text', text: error }]);
+        yield msg({ type: 'result', subtype: 'success', is_error: true, session_id: sessionId, result: error, total_cost_usd: 0, duration_ms: Date.now() - started, num_turns: turn });
+        throw new Error('Claude Code process exited with code 1');
+      }
       if (prompt.trim() === '/compact') {
         const pre = contextUsed.get(sessionId) ?? 20_000;
         yield msg({ type: 'system', subtype: 'status', status: 'compacting', session_id: sessionId });

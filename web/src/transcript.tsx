@@ -1,4 +1,4 @@
-import { Check, ChevronRight, CircleCheck, FoldVertical, Plus, X } from 'lucide-react';
+import { Check, ChevronRight, CircleCheck, FoldVertical, PenLine, Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import { api } from './api';
 import { uploadUrl } from './attachments';
@@ -30,7 +30,8 @@ export type Block =
   | { key: string; kind: 'result'; data: any }
   | { key: string; kind: 'error'; message: string }
   | { key: string; kind: 'user'; message: UserMessage }
-  | { key: string; kind: 'compact'; compact: Compaction };
+  | { key: string; kind: 'compact'; compact: Compaction }
+  | { key: string; kind: 'flagged'; message: string };
 
 /** The conversation being summarised to free up context: after a long turn, when you asked, or at Claude Code's limit. */
 export interface Compaction {
@@ -57,6 +58,9 @@ export interface Approval {
   input: any;
 }
 
+/** Claude Code's error when Claude's safeguards flag a session: every later resume of it fails too. */
+const isFlagged = (text?: string | null) => !!text && text.startsWith('API Error:') && text.includes('safeguards flagged this session');
+
 export function buildTranscript(events: RunEvent[]) {
   const blocks: Block[] = [];
   const tools = new Map<string, ToolItem>();
@@ -79,7 +83,7 @@ export function buildTranscript(events: RunEvent[]) {
         blocks.push({ key: `i${e.seq}`, kind: 'init', model: d.model });
         break;
       case 'text':
-        blocks.push({ key: `t${e.seq}`, kind: 'text', text: d.text });
+        if (!isFlagged(d.text)) blocks.push({ key: `t${e.seq}`, kind: 'text', text: d.text });
         break;
       case 'tool_use': {
         const item: ToolItem = { key: `u${e.seq}`, id: d.id, name: d.name, input: d.input };
@@ -128,6 +132,10 @@ export function buildTranscript(events: RunEvent[]) {
         break;
       }
       case 'result': {
+        if (d.isError && isFlagged(d.result)) {
+          blocks.push({ key: `f${e.seq}`, kind: 'flagged', message: d.result });
+          break;
+        }
         const lastText = [...blocks].reverse().find((b) => b.kind === 'text') as { text: string } | undefined;
         const showText = !d.isError && d.result && d.result.trim() !== lastText?.text.trim();
         blocks.push({ key: `r${e.seq}`, kind: 'result', data: {
@@ -140,7 +148,8 @@ export function buildTranscript(events: RunEvent[]) {
         break;
       }
       case 'error':
-        blocks.push({ key: `e${e.seq}`, kind: 'error', message: d.message });
+        // Claude Code exits with an error after a flag: the flag is the news.
+        if (!blocks.some((b) => b.kind === 'flagged')) blocks.push({ key: `e${e.seq}`, kind: 'error', message: d.message });
         break;
       case 'compacting':
         blocks.push({ key: `c${e.seq}`, kind: 'compact', compact: { trigger: d.trigger, state: 'running' } });
@@ -167,7 +176,7 @@ const DECISION_LABEL: Record<string, string> = {
 };
 
 /** `live`: the run is still going, so an unanswered step is in progress rather than cut off. */
-export function BlockView({ block, base, live = false, chatId }: { block: Block; base?: string; live?: boolean; chatId?: string }) {
+export function BlockView({ block, base, live = false, chatId, onRephrase }: { block: Block; base?: string; live?: boolean; chatId?: string; onRephrase?: () => void }) {
   const models = useModels();
   switch (block.kind) {
     case 'user':
@@ -212,6 +221,24 @@ export function BlockView({ block, base, live = false, chatId }: { block: Block;
       );
     case 'compact':
       return <CompactLine compact={block.compact} live={live} />;
+    case 'flagged':
+      return (
+        <div className="callout bad">
+          <p className="callout-title">Claude’s safeguards flagged this session</p>
+          {onRephrase && (
+            <>
+              <p>It can’t carry on with this model. Your next message starts a new session in this chat, and the agent won’t remember what’s above, so include what it needs to know. Choosing another model carries on this session instead.</p>
+              <button type="button" className="btn btn-small flagged-rephrase" onClick={onRephrase}>
+                <PenLine size={15} aria-hidden /> Rephrase
+              </button>
+            </>
+          )}
+          <details className="flagged-details">
+            <summary>What Claude Code said</summary>
+            <p className="prewrap">{block.message}</p>
+          </details>
+        </div>
+      );
   }
 }
 

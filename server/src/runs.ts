@@ -92,6 +92,8 @@ export interface MessageOptions {
   cutOff?: string;
   /** Images attached to the message: upload ids. */
   images?: string[];
+  /** Starts a new session rather than resuming the chat's: after Claude's safeguards flagged it. */
+  fresh?: boolean;
 }
 
 /**
@@ -664,6 +666,8 @@ export class RunManager {
       compact?: boolean;
       /** Context only the agent sees, ahead of the first prompt (the task a chat was started from). */
       note?: string;
+      /** A new session in this chat, not a resume: the agent has none of the chat so far. */
+      fresh?: boolean;
     } = {},
   ): Run {
     if (!prompt.trim() && !opts.images?.length) throw new ValidationError('Prompt is empty');
@@ -678,7 +682,7 @@ export class RunManager {
       if (chatRuns[0].project_id !== project.id) throw new ValidationError('That chat belongs to another project');
       if (this.isChatActive(opts.chatId)) throw new ValidationError('The agent is still working in this chat');
       last = chatRuns[chatRuns.length - 1];
-      resumeFrom = chatRuns.findLast((r) => r.session_id)?.session_id ?? null;
+      resumeFrom = opts.fresh ? null : (chatRuns.findLast((r) => r.session_id)?.session_id ?? null);
     }
     if (this.active.size >= config.maxConcurrentRuns) {
       throw new ValidationError(`Already running ${this.active.size} agents (limit ${config.maxConcurrentRuns})`);

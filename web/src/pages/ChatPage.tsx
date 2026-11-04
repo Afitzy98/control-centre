@@ -228,6 +228,16 @@ export function ChatPage({ id }: { id: string }) {
     !!last && !last.events.some((e) => e.type === 'end') && (lastInfo ? lastInfo.active : true) && isLive(lastStatus ?? 'running');
   const pending = active ? last.pendingApprovals[0] : undefined;
   const lastRun = chat?.runs[chat.runs.length - 1];
+  // Claude's safeguards flagged the session the chat was on, so resuming it can only fail again.
+  const flagged = !active && !!last?.blocks.some((b) => b.kind === 'flagged');
+  // Rephrase puts your last message back in the box (unless you've started another) and redraws it.
+  const [rephrasing, setRephrasing] = useState(0);
+  const draftKey = `cc:draft:chat:${id}`;
+  const rephrase = () => {
+    const said = last?.events.find((e) => e.type === 'prompt')?.data.prompt as string | undefined;
+    if (said && !localStorage.getItem(draftKey)?.trim()) localStorage.setItem(draftKey, said);
+    setRephrasing((n) => n + 1);
+  };
 
   const follow = useStickToBottom([events.length, ready, pending?.approvalId, active]);
 
@@ -372,7 +382,7 @@ export function ChatPage({ id }: { id: string }) {
             )}
           </button>
         )}
-        {ready && turns.map((run) => {
+        {ready && turns.map((run, i) => {
           const promptData = run.events.find((e) => e.type === 'prompt')?.data;
           // A run that only compacts has no message of yours to show.
           const prompt = promptData?.compact ? undefined : (promptData?.prompt as string | undefined);
@@ -383,10 +393,11 @@ export function ChatPage({ id }: { id: string }) {
           const cutOff = !live && (status === 'stopped' || status === 'interrupted');
           return (
             <section className="turn" key={run.runId}>
+              {(i > 0 || earlier > 0) && promptData && !promptData.resumedFrom && <p className="turn-note">New session. The agent has none of the chat above.</p>}
               {images?.length ? <SentImages ids={images} /> : null}
               {prompt && !(images?.length && prompt === 'Image') && <p className="bubble">{prompt}</p>}
               {run.blocks.map((block) => (
-                <BlockView key={block.key} block={block} base={base} live={live} chatId={id} />
+                <BlockView key={block.key} block={block} base={base} live={live} chatId={id} onRephrase={flagged && run === last ? rephrase : undefined} />
               ))}
               {cutOff && <p className="turn-note">{status === 'interrupted' ? 'Interrupted by a restart. Reply to carry on.' : STATUS_LABEL[status!]}</p>}
             </section>
@@ -416,7 +427,7 @@ export function ChatPage({ id }: { id: string }) {
           carried={carried}
           title={title}
           onSend={async (text, cutOff) => {
-            await api(`/chats/${id}/messages`, { body: { text, voice: true, cutOff } });
+            await api(`/chats/${id}/messages`, { body: { text, voice: true, cutOff, fresh: flagged } });
             follow();
           }}
           onEnd={() => setCalling(false)}
@@ -427,19 +438,22 @@ export function ChatPage({ id }: { id: string }) {
         {pending && !calling && <ApprovalSheet runId={last.runId} approval={pending} base={base} pendingCount={last.pendingApprovals.length} />}
         {chat && lastRun && !calling && (
           <Composer
-            key={id}
-            draftKey={`cc:draft:chat:${id}`}
+            key={`${id}:${rephrasing}`}
+            draftKey={draftKey}
+            autoFocus={rephrasing > 0}
             profile={lastRun.profile}
             model={lastRun.model}
             effort={lastRun.effort}
-            placeholder={pending ? 'Add a message, then allow or deny' : active ? 'Message the agent' : 'Reply, or ask for something else'}
+            placeholder={pending ? 'Add a message, then allow or deny' : active ? 'Message the agent' : flagged ? 'Start a new session' : 'Reply, or ask for something else'}
             working={active}
             onStop={() => api(`/runs/${last.runId}/stop`, { method: 'POST' })}
             onCall={() => setCalling(true)}
-            extra={<ContextPill chatId={id} reading={context} autoPercent={chat.autoCompactPercent} working={active && !waiting} compacting={compacting} />}
+            extra={flagged ? undefined : <ContextPill chatId={id} reading={context} autoPercent={chat.autoCompactPercent} working={active && !waiting} compacting={compacting} />}
             onSend={async ({ prompt, images, profile, model, effort }) => {
               // Joins the running agent at its next step, or starts the chat's next run.
-              await api(`/chats/${id}/messages`, { body: { text: prompt, images, profile, model, effort } });
+              // After a flag it's a new session, unless you've chosen another model to carry on with.
+              const fresh = flagged && model === (lastRun.model ?? '');
+              await api(`/chats/${id}/messages`, { body: { text: prompt, images, profile, model, effort, fresh } });
               follow();
             }}
           />
