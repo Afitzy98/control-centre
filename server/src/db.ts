@@ -81,6 +81,7 @@ db.exec('CREATE INDEX IF NOT EXISTS runs_chat ON runs(chat_id, created_at)');
 // Later columns. projects.icon is a path to a logo: NULL until one is looked for, '' for none.
 if (!runColumns.some((c) => c.name === 'effort')) db.exec('ALTER TABLE runs ADD COLUMN effort TEXT');
 if (!runColumns.some((c) => c.name === 'fast')) db.exec('ALTER TABLE runs ADD COLUMN fast INTEGER NOT NULL DEFAULT 0');
+if (!runColumns.some((c) => c.name === 'replied_at')) db.exec('ALTER TABLE runs ADD COLUMN replied_at INTEGER');
 const projectColumns = db.prepare('PRAGMA table_info(projects)').all() as { name: string }[];
 if (!projectColumns.some((c) => c.name === 'icon')) db.exec('ALTER TABLE projects ADD COLUMN icon TEXT');
 

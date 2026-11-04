@@ -34,6 +34,8 @@ export interface Run {
   num_turns: number | null;
   created_at: number;
   finished_at: number | null;
+  /** When its agent last finished a turn with nothing queued: the run itself may stay open on background work. */
+  replied_at: number | null;
 }
 
 export interface RunEvent {
@@ -276,11 +278,13 @@ export const CHAT_PAGE_RUNS = 10;
 export const CHAT_FIRST_RUNS = 4;
 
 /**
- * An unread run (aliased `r`): it finished, done or failed, after you last opened its chat. Runs
- * you stopped, ones cut off by a restart and ones that only compacted don't count.
+ * An unread run (aliased `r`): since you last opened its chat, its agent replied (the run may still
+ * be open on background work) or it finished, done or failed. Runs you stopped, ones cut off by a
+ * restart and ones that only compacted don't count for finishing.
  */
-const UNREAD = `r.status IN ('done', 'error') AND r.prompt <> '/compact'
-  AND r.finished_at > COALESCE((SELECT seen_at FROM chat_seen WHERE chat_id = r.chat_id), 0)`;
+const SEEN_AT = `COALESCE((SELECT seen_at FROM chat_seen WHERE chat_id = r.chat_id), 0)`;
+const UNREAD = `r.prompt <> '/compact'
+  AND (r.replied_at > ${SEEN_AT} OR (r.status IN ('done', 'error') AND r.finished_at > ${SEEN_AT}))`;
 
 // How much of a background command's output the chat follows: the last lines of its last few KB.
 const TAIL_BYTES = 16_384;
@@ -709,6 +713,7 @@ export class RunManager {
       num_turns: null,
       created_at: now,
       finished_at: null,
+      replied_at: null,
     };
     db.prepare(
       `INSERT INTO runs (id, project_id, chat_id, resumed_from, prompt, profile, model, effort, fast, status, created_at)
@@ -1178,6 +1183,10 @@ export class RunManager {
           `UPDATE runs SET session_id = COALESCE(?, session_id), result = ?, error = ?, cost_usd = ?,
            duration_ms = ?, num_turns = ? WHERE id = ?`,
         ).run(m.session_id ?? null, resultText, errorText, m.total_cost_usd ?? null, m.duration_ms ?? null, m.num_turns ?? null, run.id);
+        // A reply to read, unless it's a stop cutting the agent off or it's about to carry on with what's queued.
+        if (!active.stopping && !active.interrupted && !active.queued.length) {
+          db.prepare('UPDATE runs SET replied_at = ? WHERE id = ?').run(Date.now(), run.id);
+        }
         this.emit(active, 'result', {
           subtype: m.subtype,
           isError,

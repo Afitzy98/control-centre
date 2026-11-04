@@ -294,8 +294,8 @@ export function ChatPage({ id }: { id: string }) {
     }
   }
 
-  // Looking at the chat reads it: on opening, when a run ends while it's open, and on coming back to the tab.
-  const ends = events.filter((e) => e.type === 'end').length;
+  // Looking at the chat reads it: on opening, when a reply lands or a run ends while it's open, and on coming back to the tab.
+  const ends = events.filter((e) => e.type === 'result' || e.type === 'end').length;
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const mark = () => {

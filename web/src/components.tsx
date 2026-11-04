@@ -107,11 +107,11 @@ export function ProjectIcon({
   );
 }
 
-/** How many runs finished since you last looked: on a chat, or summed on a project. */
+/** How many runs replied or finished since you last looked: on a chat, or summed on a project. */
 export function Unread({ count, className = '' }: { count?: number; className?: string }) {
   if (!count) return null;
   return (
-    <span className={`unread ${className}`} aria-label={`${count} new`} title={`${count} finished since you last looked`}>
+    <span className={`unread ${className}`} aria-label={`${count} new`} title={`${count} new since you last looked`}>
       {count > 99 ? '99+' : count}
     </span>
   );
