@@ -2,6 +2,7 @@ import { RefreshCw } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './api';
 import type { Meta } from './types';
+import { AccountBanner } from './Usage';
 
 // A deploy builds the new version while agents are still running; the server restarts onto it
 // once they've finished. Until then this says an update is waiting (and can apply it now), and
@@ -44,11 +45,39 @@ function busy(): boolean {
   return typing || !!document.querySelector('.attachments, .call');
 }
 
-export function UpdateBanner() {
+/** The bars across the top: an update, and borrowing an account. They stick together. */
+export function Banners() {
+  const ref = useRef<HTMLDivElement>(null);
+  // The phone's top bar sits under the banners: tell it how tall they are.
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    const el = ref.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => {
+      const h = el.offsetHeight;
+      root.classList.toggle('has-banner', h > 0);
+      if (h > 0) root.style.setProperty('--banner-h', `${h}px`);
+      else root.style.removeProperty('--banner-h');
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      root.classList.remove('has-banner');
+      root.style.removeProperty('--banner-h');
+    };
+  }, []);
+  return (
+    <div className="banners" ref={ref}>
+      <UpdateBanner />
+      <AccountBanner />
+    </div>
+  );
+}
+
+function UpdateBanner() {
   const meta = useMeta();
   const [restarting, setRestarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const ref = useRef<HTMLDivElement>(null);
 
   const updated = !!meta && !!loadedBuild && meta.build !== loadedBuild;
   const waitingFor = meta?.update?.waitingFor ?? null;
@@ -58,26 +87,11 @@ export function UpdateBanner() {
     if (updated && !busy()) window.location.reload();
   }, [updated]);
 
-  // The phone's top bar sits under the banner: tell it how tall the banner is.
-  useLayoutEffect(() => {
-    const root = document.documentElement;
-    const el = ref.current;
-    if (!shown || !el) return;
-    const observer = new ResizeObserver(() => root.style.setProperty('--banner-h', `${el.offsetHeight}px`));
-    observer.observe(el);
-    root.classList.add('has-banner');
-    return () => {
-      observer.disconnect();
-      root.classList.remove('has-banner');
-      root.style.removeProperty('--banner-h');
-    };
-  }, [shown]);
-
   if (!shown) return null;
 
   if (updated) {
     return (
-      <div className="update-bar" ref={ref} role="status">
+      <div className="update-bar" role="status">
         <p className="update-text">Updated. Reload to use the new version.</p>
         <button type="button" className="btn btn-small btn-primary" onClick={() => window.location.reload()}>
           <RefreshCw size={15} strokeWidth={2.4} /> Reload
@@ -109,7 +123,7 @@ export function UpdateBanner() {
 
   const count = runs.length === 1 ? '1 agent finishes' : `${runs.length} agents finish`;
   return (
-    <div className="update-bar" ref={ref} role="status">
+    <div className="update-bar" role="status">
       <p className="update-text">
         {error ?? (restarting ? 'Restarting…' : runs.length ? `Update ready. Applies when ${count}` : 'Update ready. Applying…')}
       </p>

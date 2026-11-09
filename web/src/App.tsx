@@ -12,7 +12,7 @@ import { ShellProvider, TopBar } from './shell';
 import type { Run } from './types';
 import { ChatMenuHost } from './ChatMenu';
 import { LightboxHost } from './Lightbox';
-import { UpdateBanner } from './Update';
+import { Banners } from './Update';
 
 function useHashRoute(): string[] {
   const read = () => window.location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
@@ -86,7 +86,7 @@ export function App() {
   return (
     <ShellProvider route={route}>
       <main className="main">
-        <UpdateBanner />
+        <Banners />
         {page}
       </main>
       <LightboxHost />

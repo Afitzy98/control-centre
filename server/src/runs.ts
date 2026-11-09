@@ -11,6 +11,7 @@ import { projectBrief } from './brief.js';
 import { imageBlock, plotsDir } from './uploads.js';
 import { recordRateLimit } from './usage.js';
 import { accountEnv } from './accounts.js';
+import { effectiveAccount, type AccountSwitch } from './switch.js';
 
 export type RunStatus = 'running' | 'waiting' | 'done' | 'error' | 'stopped' | 'interrupted';
 
@@ -192,7 +193,7 @@ interface ActiveRun {
   chatId: string;
   seq: number;
   project: Project;
-  /** The Claude Code login it runs on: its project's when it started. */
+  /** The Claude Code login it runs on: its project's when it started, or the one borrowed for it (switch.ts). */
   account: string;
   query?: AgentQuery;
   input: InputStream;
@@ -563,6 +564,11 @@ export class RunManager {
     return live.length;
   }
 
+  /** Runs on the account a switch borrowed, for projects it moved. */
+  runningOnSwitch(s: AccountSwitch): number {
+    return [...this.active.values()].filter((run) => run.account === s.to && run.project.account === s.from).length;
+  }
+
   isActive(runId: string): boolean {
     return this.active.has(runId);
   }
@@ -728,7 +734,7 @@ export class RunManager {
       chatId: run.chat_id,
       seq: 0,
       project,
-      account: project.account,
+      account: effectiveAccount(project.account),
       input: new InputStream(),
       queued: [],
       late: [],

@@ -29,6 +29,7 @@ import { checkImages, IMAGE_TYPES, localImage, saveUpload, uploadFile } from './
 import { readStats } from './stats.js';
 import { readAllUsage } from './usage.js';
 import { ACCOUNTS } from './accounts.js';
+import { checkSwitch, currentSwitch, endSwitch, startSwitch } from './switch.js';
 import { chatTask, createTask, deleteTask, getTask, linkChat, listTasks, NotFound, openCounts, taskNote, updateTask, type TaskState } from './tasks.js';
 
 ensureGeneralProject();
@@ -76,9 +77,20 @@ app.post('/api/restart', (_req, res) => {
   setTimeout(() => restart('Restart requested from the app'), 200);
 });
 
-// Each account's session and weekly use, as its latest run reported it.
+// Each account's session and weekly use, as its latest run reported it, and any account borrowed.
 app.get('/api/usage', (_req, res) => {
-  res.json({ accounts: readAllUsage(), now: Date.now() });
+  res.json({ accounts: readAllUsage(), switch: currentSwitch(), now: Date.now() });
+});
+
+// Borrow an account while another is out of usage: projects on `from` run on `to` until `from` resets.
+app.post('/api/accounts/switch', (req, res) => {
+  res.json({ switch: startSwitch(req.body?.from, req.body?.to) });
+});
+
+// Switch back now. Agents already running on the borrowed account carry on there.
+app.delete('/api/accounts/switch', (_req, res) => {
+  endSwitch();
+  res.json({ switch: null });
 });
 
 // This Mac: CPU, memory, disk, temperatures, fans and power, read when asked.
@@ -250,6 +262,7 @@ app.get('/api/chats/:id', (req, res) => {
     project_name: project?.name ?? '?',
     project_path: project?.path,
     // The Claude Code login its project runs on, for the usage pills beside the composer.
+    // The Claude Code login its project is on (the app applies any account borrowed for it).
     account: project?.account ?? '',
     // The name you gave it, if any; otherwise it goes by its first message.
     title: runs.chatTitle(req.params.id),
@@ -623,6 +636,9 @@ setInterval(() => {
   const lines = runs.liveRuns().map((r) => [r.runId, clean(r.project), clean(r.title), r.background ? 'background' : ''].join('\t'));
   writeFileSync(RESTART_WAITING, `${lines.join('\n')}\n`);
 }, 2000).unref();
+
+// A borrowed account goes back once the limit it covered has reset and nothing runs on it.
+setInterval(() => checkSwitch((s) => runs.runningOnSwitch(s)), 15000).unref();
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.on(signal, () => {

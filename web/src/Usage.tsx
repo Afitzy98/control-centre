@@ -1,4 +1,4 @@
-import { Gauge } from 'lucide-react';
+import { Gauge, X } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { api } from './api';
 
@@ -29,15 +29,28 @@ interface AccountUsage {
   windows: UsageWindow[];
 }
 
+/** Projects on `from` borrowing `to` until `from`'s limit resets (server/src/switch.ts). */
+interface AccountSwitch {
+  from: string;
+  to: string;
+  since: number;
+  until: number | null;
+  /** The limit has reset; it switches back once the agents on `to` finish. */
+  due: boolean;
+}
+
 // --- One shared reading ------------------------------------------------------------
 
 let accounts: AccountUsage[] | null = null;
+let borrowed: AccountSwitch | null = null;
 const listeners = new Set<() => void>();
 let timer: ReturnType<typeof setInterval> | undefined;
 
 async function refresh() {
   try {
-    accounts = (await api<{ accounts: AccountUsage[] }>('/usage')).accounts;
+    const next = await api<{ accounts: AccountUsage[]; switch: AccountSwitch | null }>('/usage');
+    accounts = next.accounts;
+    borrowed = next.switch;
     listeners.forEach((l) => l());
   } catch {
     // keep the last reading
@@ -72,6 +85,35 @@ function useUsage(key?: unknown): AccountUsage[] | null {
     return () => clearInterval(t);
   }, []);
   return accounts;
+}
+
+/** Projects on `from` run on `to` until `from` resets; refreshes every meter. */
+async function borrow(from: string, to: string) {
+  await api('/accounts/switch', { body: { from, to } });
+  await refresh();
+}
+
+async function switchBack() {
+  await api('/accounts/switch', { method: 'DELETE' });
+  await refresh();
+}
+
+const labelOf = (id: string) => accounts?.find((a) => a.id === id)?.label ?? 'Personal';
+
+/** The account a project on `account` runs on now. */
+const runsOn = (account: string) => (borrowed?.from === account ? borrowed.to : account);
+
+/** A clock time, with the day when it isn't today: "3:40 pm", "Thu 9:00 am". */
+function clock(ms: number): string {
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { weekday: 'short' })} ${time}`;
+}
+
+/** When a used-up account can run again: the latest reset among its used-up windows. */
+function usedUpUntil(a: AccountUsage, now = Date.now()): number | null {
+  const out = a.windows.filter((w) => w.resetsAt !== null && w.resetsAt > now && (w.status === 'rejected' || (w.used ?? 0) >= 100));
+  return out.length ? Math.max(...out.map((w) => w.resetsAt!)) : null;
 }
 
 // --- Wording -----------------------------------------------------------------------------
@@ -161,7 +203,10 @@ export function UsageMeters({ className = '' }: { className?: string }) {
         <Fragment key={a.id}>
           <p className="meters-account">
             <span>{a.label}</span>
-            <span>{a.windows.length ? ago(a.windows) : 'no reading yet'}</span>
+            <span>
+              {borrowed?.from === a.id ? `on ${labelOf(borrowed.to)} · ` : ''}
+              {a.windows.length ? ago(a.windows) : 'no reading yet'}
+            </span>
           </p>
           {a.windows.slice(0, 2).map((w) => (
             <Meter key={w.name} w={w} />
@@ -180,9 +225,23 @@ export function UsageMeters({ className = '' }: { className?: string }) {
  */
 export function UsagePills({ refreshKey, account = '' }: { refreshKey?: unknown; account?: string }) {
   const all = useUsage(refreshKey);
-  const mine = all?.find((a) => a.id === account) ?? all?.[0];
+  // While its account is borrowing another, the chat runs on (and counts against) that one.
+  const own = runsOn(account) !== account ? account : null;
+  const mine = all?.find((a) => a.id === runsOn(account)) ?? all?.[0];
   const list = mine?.windows;
   const named = (all?.length ?? 0) > 1 ? mine?.label : undefined;
+  const other = all?.find((a) => a.id !== account);
+  const [busy, setBusy] = useState(false);
+  const act = (fn: () => Promise<void>) => async () => {
+    setBusy(true);
+    try {
+      await fn();
+    } catch (e) {
+      alert((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -193,9 +252,9 @@ export function UsagePills({ refreshKey, account = '' }: { refreshKey?: unknown;
     return () => document.removeEventListener('pointerdown', close);
   }, [open]);
 
-  if (!list?.length) return null;
-  const shown = list.slice(0, 2);
-  const label = summary(list, named);
+  if (!list?.length && !own) return null;
+  const shown = list?.slice(0, 2) ?? [];
+  const label = list?.length ? summary(list, named) : `${named} usage: no reading yet.`;
 
   return (
     <div className="usage" ref={ref}>
@@ -216,7 +275,14 @@ export function UsagePills({ refreshKey, account = '' }: { refreshKey?: unknown;
       {open && (
         <div className="usage-pop" role="dialog" aria-label="Claude usage">
           <p className="usage-pop-title">{named ? `${named} account` : 'Claude subscription'}</p>
-          {list.map((w) => {
+          {own !== null && (
+            <p className="muted usage-borrow-note">
+              Standing in for {labelOf(own)}
+              {borrowed?.due ? ', whose limit has reset' : borrowed?.until ? ` until ${clock(borrowed.until)}` : ''}.
+            </p>
+          )}
+          {list?.length === 0 && <p className="muted">No reading yet: it shows after the first run.</p>}
+          {list?.map((w) => {
             const d = describe(w);
             return (
               <div key={w.name} className={`usage-window ${d.level}`}>
@@ -231,11 +297,96 @@ export function UsagePills({ refreshKey, account = '' }: { refreshKey?: unknown;
               </div>
             );
           })}
-          <p className="usage-foot muted">
-            {asOf(list)[0].toUpperCase() + asOf(list).slice(1)}. Claude Code reports usage while an agent runs, so this updates with the next run.
-          </p>
+          {list?.length ? (
+            <p className="usage-foot muted">
+              {asOf(list)[0].toUpperCase() + asOf(list).slice(1)}. Claude Code reports usage while an agent runs, so this updates with the next run.
+            </p>
+          ) : null}
+          {own !== null ? (
+            <button type="button" className="btn btn-small btn-ghost usage-switch" disabled={busy} onClick={act(switchBack)}>
+              Switch back to {labelOf(own)}
+            </button>
+          ) : (
+            other &&
+            !borrowed && (
+              <button type="button" className="btn btn-small btn-ghost usage-switch" disabled={busy} onClick={act(() => borrow(account, other.id))}>
+                Use {other.label} until {named} resets
+              </button>
+            )
+          )}
         </div>
       )}
+    </div>
+  );
+}
+
+// --- Banner: borrowing an account while another is out of usage --------------------------
+
+/**
+ * Says when an account is used up and offers the other one for its projects; while borrowing,
+ * says until when and offers to switch back; once the limit has reset with agents still running
+ * on the borrowed account, says it switches back as they finish, or now.
+ */
+export function AccountBanner() {
+  const all = useUsage();
+  const [busy, setBusy] = useState(false);
+  const [dismissed, setDismissed] = useState(() => sessionStorage.getItem('cc:borrow-nudge') ?? '');
+  if (!all || all.length < 2) return null;
+
+  const act = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await fn();
+    } catch (e) {
+      alert((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (borrowed) {
+    const from = labelOf(borrowed.from);
+    const to = labelOf(borrowed.to);
+    return (
+      <div className="update-bar account-bar" role="status">
+        <p className="update-text">
+          {borrowed.due
+            ? `${from}'s limit has reset. Back on ${from} once the agents on ${to} finish.`
+            : `${from} projects are on ${to}${borrowed.until ? ` until ${clock(borrowed.until)}` : ''}.`}
+        </p>
+        <button type="button" className="btn btn-small btn-ghost" disabled={busy} onClick={() => act(switchBack)}>
+          {borrowed.due ? 'Switch back now' : 'Switch back'}
+        </button>
+      </div>
+    );
+  }
+
+  // An account that's used up, with another that isn't.
+  const out = all.map((a) => ({ a, until: usedUpUntil(a) })).find((x) => x.until !== null);
+  const spare = out && all.find((a) => a.id !== out.a.id && usedUpUntil(a) === null);
+  if (!out || !spare) return null;
+  const key = `${out.a.id}:${out.until}`;
+  if (dismissed === key) return null;
+  return (
+    <div className="update-bar account-bar" role="status">
+      <p className="update-text">
+        {out.a.label} is out of usage until {clock(out.until!)}.
+      </p>
+      <button type="button" className="btn btn-small btn-primary" disabled={busy} onClick={() => act(() => borrow(out.a.id, spare.id))}>
+        Use {spare.label}
+      </button>
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label="Not now"
+        title="Not now"
+        onClick={() => {
+          sessionStorage.setItem('cc:borrow-nudge', key);
+          setDismissed(key);
+        }}
+      >
+        <X size={16} />
+      </button>
     </div>
   );
 }

@@ -691,10 +691,13 @@ pre {
 
 /* --- Update banner: a deploy waiting to restart, or done ------------------------------ */
 
-.update-bar {
+.banners {
   position: sticky;
   top: 0;
   z-index: 25;
+}
+
+.update-bar {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -719,6 +722,16 @@ pre {
 .update-bar .btn {
   flex: none;
   min-height: 36px;
+}
+
+/* A second bar under the first: the first already cleared the notch. */
+.update-bar + .update-bar {
+  padding-top: 4px;
+}
+
+.account-bar .icon-btn {
+  flex: none;
+  margin-right: -10px;
 }
 
 /* The phone's top bar sticks under the banner, which already clears the notch. */
@@ -2932,6 +2945,15 @@ pre.out.failed {
 .usage-pop-title {
   margin-bottom: 8px;
   font-weight: 600;
+}
+
+.usage-borrow-note {
+  margin: -4px 0 10px;
+}
+
+.usage-switch {
+  width: 100%;
+  margin-top: 12px;
 }
 
 .usage-window + .usage-window {
