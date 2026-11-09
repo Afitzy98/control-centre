@@ -47,8 +47,10 @@ smoke_test() {
   local p tmp pid ok=1
   p=$(( $(port) + 99 ))
   tmp="$(mktemp -d)"
+  # exec, so $! is node itself: killing a subshell around it would leave node holding the port,
+  # and every later deploy would fail to start on it.
   (cd "$APP_DIR" && PORT=$p HOST=127.0.0.1 DATA_DIR="$tmp" \
-    node --disable-warning=ExperimentalWarning dist/server/index.js >"$tmp/log" 2>&1) &
+    exec node --disable-warning=ExperimentalWarning dist/server/index.js >"$tmp/log" 2>&1) &
   pid=$!
   for _ in $(seq 1 15); do
     if curl -fsS "http://127.0.0.1:$p/api/health" >/dev/null 2>&1 && curl -fsS "http://127.0.0.1:$p/" >/dev/null 2>&1; then
