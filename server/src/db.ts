@@ -84,6 +84,8 @@ if (!runColumns.some((c) => c.name === 'fast')) db.exec('ALTER TABLE runs ADD CO
 if (!runColumns.some((c) => c.name === 'replied_at')) db.exec('ALTER TABLE runs ADD COLUMN replied_at INTEGER');
 const projectColumns = db.prepare('PRAGMA table_info(projects)').all() as { name: string }[];
 if (!projectColumns.some((c) => c.name === 'icon')) db.exec('ALTER TABLE projects ADD COLUMN icon TEXT');
+// The Claude Code login its runs use (accounts.ts): '' for the Mac's own.
+if (!projectColumns.some((c) => c.name === 'account')) db.exec(`ALTER TABLE projects ADD COLUMN account TEXT NOT NULL DEFAULT ''`);
 
 // When you last opened each chat: a run that finishes after that is unread. A database from
 // before this starts with everything read.

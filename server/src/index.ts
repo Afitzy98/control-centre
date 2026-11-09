@@ -27,7 +27,8 @@ import { sttAvailable, transcribe, warmStt } from './stt.js';
 import { synthesize, voiceEngine, voiceReady, VOICES, warm } from './tts.js';
 import { checkImages, IMAGE_TYPES, localImage, saveUpload, uploadFile } from './uploads.js';
 import { readStats } from './stats.js';
-import { readUsage } from './usage.js';
+import { readAllUsage } from './usage.js';
+import { ACCOUNTS } from './accounts.js';
 import { chatTask, createTask, deleteTask, getTask, linkChat, listTasks, NotFound, openCounts, taskNote, updateTask, type TaskState } from './tasks.js';
 
 ensureGeneralProject();
@@ -60,6 +61,8 @@ app.get('/api/meta', (_req, res) => {
     projectRoots: config.projectRoots,
     maxConcurrentRuns: config.maxConcurrentRuns,
     auth: process.env.ANTHROPIC_API_KEY ? 'api-key' : 'claude-login',
+    // Claude Code logins a project can run on, the Mac's own ('') first.
+    accounts: ACCOUNTS,
     build: build.id,
     // A deploy is built and waiting for these runs to finish before the server restarts onto it.
     update: existsSync(RESTART_FLAG) ? { waitingFor: runs.liveRuns() } : null,
@@ -73,9 +76,9 @@ app.post('/api/restart', (_req, res) => {
   setTimeout(() => restart('Restart requested from the app'), 200);
 });
 
-// The Claude subscription's session and weekly use, as the latest run reported it.
+// Each account's session and weekly use, as its latest run reported it.
 app.get('/api/usage', (_req, res) => {
-  res.json({ windows: readUsage(), now: Date.now() });
+  res.json({ accounts: readAllUsage(), now: Date.now() });
 });
 
 // This Mac: CPU, memory, disk, temperatures, fans and power, read when asked.
@@ -246,6 +249,8 @@ app.get('/api/chats/:id', (req, res) => {
     project_id: chatRuns[0].project_id,
     project_name: project?.name ?? '?',
     project_path: project?.path,
+    // The Claude Code login its project runs on, for the usage pills beside the composer.
+    account: project?.account ?? '',
     // The name you gave it, if any; otherwise it goes by its first message.
     title: runs.chatTitle(req.params.id),
     runs: chatRuns.map((r) => ({ ...r, active: runs.isActive(r.id) })),

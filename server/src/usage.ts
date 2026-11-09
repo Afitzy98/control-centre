@@ -1,3 +1,4 @@
+import { ACCOUNTS, type Account } from './accounts.js';
 import { db } from './db.js';
 
 /**
@@ -12,6 +13,7 @@ import { db } from './db.js';
  *
  * Without unifiedWindows only the window named in rateLimitType is known, sometimes
  * without a utilization. API-key logins have no plan limits and send none of this.
+ * Each account (accounts.ts) has its own windows, kept under its own key.
  */
 
 /** The windows we follow, in the order they're shown. */
@@ -28,7 +30,8 @@ export interface UsageWindow {
   seenAt: number;
 }
 
-const KEY = 'usage';
+/** The Mac's own login keeps the key it had before there were accounts. */
+const key = (account: string) => (account ? `usage:${account}` : 'usage');
 
 const isWindow = (name: string): name is WindowName => (WINDOWS as readonly string[]).includes(name);
 
@@ -46,8 +49,8 @@ function percent(use: number | null): number | null {
   return use === null ? null : Math.min(Math.round(use * 100), 100);
 }
 
-function load(): Partial<Record<WindowName, UsageWindow>> {
-  const row = db.prepare('SELECT value FROM kv WHERE key = ?').get(KEY) as { value: string } | undefined;
+function load(account: string): Partial<Record<WindowName, UsageWindow>> {
+  const row = db.prepare('SELECT value FROM kv WHERE key = ?').get(key(account)) as { value: string } | undefined;
   try {
     return row ? JSON.parse(row.value) : {};
   } catch {
@@ -56,7 +59,7 @@ function load(): Partial<Record<WindowName, UsageWindow>> {
 }
 
 /** Keeps what one rate_limit_event says; windows it doesn't mention keep their last reading. */
-export function recordRateLimit(info: unknown, now = Date.now()): void {
+export function recordRateLimit(account: string, info: unknown, now = Date.now()): void {
   if (!info || typeof info !== 'object') return;
   const i = info as Record<string, any>;
   const status: UsageWindow['status'] = ['allowed', 'allowed_warning', 'rejected'].includes(i.status) ? i.status : 'allowed';
@@ -85,13 +88,17 @@ export function recordRateLimit(info: unknown, now = Date.now()): void {
   if (!Object.keys(found).length) return;
 
   db.prepare('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
-    KEY,
-    JSON.stringify({ ...load(), ...found }),
+    key(account),
+    JSON.stringify({ ...load(account), ...found }),
   );
 }
 
 /** The latest reading of each window, session and weekly first. Empty until a run reports one. */
-export function readUsage(): UsageWindow[] {
-  const windows = load();
+export function readUsage(account = ''): UsageWindow[] {
+  const windows = load(account);
   return WINDOWS.flatMap((name) => (windows[name] ? [windows[name]] : []));
 }
+
+/** Every account's windows, the Mac's own login first. */
+export const readAllUsage = (): (Account & { windows: UsageWindow[] })[] =>
+  ACCOUNTS.map((a) => ({ ...a, windows: readUsage(a.id) }));

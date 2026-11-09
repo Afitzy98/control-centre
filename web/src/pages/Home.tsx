@@ -60,7 +60,7 @@ export function Home() {
       />
       {error && <p className="error-text">{error}</p>}
 
-      <UsageMeters className="home-usage phone-only" />
+      <UsageMeters className="home-usage" />
 
       {waiting.length > 0 && (
         <Group title="Needs you" tone="amber">

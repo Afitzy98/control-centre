@@ -1596,6 +1596,25 @@ textarea {
   color: var(--text-3);
 }
 
+/* More than one account: a line per account with its name and the reading's age. */
+.meters-account {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.meters-account span:first-child {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.meters-account:not(:first-child) {
+  margin-top: 4px;
+}
+
 .side-usage {
   margin: 0 -2px;
   padding: 12px 8px 6px;
@@ -1616,7 +1635,8 @@ textarea {
 }
 
 .home-usage .meter-when,
-.home-usage .meters-asof {
+.home-usage .meters-asof,
+.home-usage .meters-account {
   font-size: 12.5px;
 }
 
@@ -1630,7 +1650,8 @@ textarea {
 
   :root.side-collapsed .side-usage .meter-row,
   :root.side-collapsed .side-usage .meter-when,
-  :root.side-collapsed .side-usage .meters-asof {
+  :root.side-collapsed .side-usage .meters-asof,
+  :root.side-collapsed .side-usage .meters-account {
     display: none;
   }
 
@@ -2823,6 +2844,13 @@ pre.out.failed {
   display: none;
   flex: none;
   color: var(--text-3);
+}
+
+.usage-account {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-3);
+  white-space: nowrap;
 }
 
 .usage-chip {
@@ -4267,6 +4295,7 @@ details.thinking[open] .thinking-chev {
 .meter-row,
 .meter-when,
 .meters-asof,
+.meters-account,
 .usage-chip,
 .compact-line,
 .facts-line span,
@@ -4299,7 +4328,8 @@ details.thinking[open] .thinking-chev {
 }
 
 .meter-when,
-.meters-asof {
+.meters-asof,
+.meters-account {
   font-size: 11px;
 }
 

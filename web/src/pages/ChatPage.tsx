@@ -423,6 +423,7 @@ export function ChatPage({ id }: { id: string }) {
           active={active && !waiting}
           pending={pending && { runId: last.runId, approval: pending }}
           chatId={id}
+          account={chat?.account}
           base={base}
           carried={carried}
           title={title}
@@ -446,6 +447,7 @@ export function ChatPage({ id }: { id: string }) {
             effort={lastRun.effort}
             placeholder={pending ? 'Add a message, then allow or deny' : active ? 'Message the agent' : flagged ? 'Start a new session' : 'Reply, or ask for something else'}
             working={active}
+            account={chat.account}
             onStop={() => api(`/runs/${last.runId}/stop`, { method: 'POST' })}
             onCall={() => setCalling(true)}
             extra={flagged ? undefined : <ContextPill chatId={id} reading={context} autoPercent={chat.autoCompactPercent} working={active && !waiting} compacting={compacting} />}
@@ -663,6 +665,7 @@ export function NewChatPage({ projectId, taskRef }: { projectId: string; taskRef
           drafts={NO_DRAFTS}
           active={false}
           title={project.general ? 'General' : project.name}
+          account={project.account}
           onSend={async (text) => {
             const run = await api<Run>('/runs', { body: { projectId, prompt: text, voice: true, task: taskRef } });
             // The call carries on in the new chat.
@@ -680,6 +683,7 @@ export function NewChatPage({ projectId, taskRef }: { projectId: string; taskRef
             draftKey={draftKey}
             profile={project.profile}
             model={project.model}
+            account={project.account}
             placeholder={project.general ? 'Ask anything' : 'Describe the task'}
             autoFocus
             suggestions={taskRef ? undefined : project.general ? SUGGESTIONS.general : SUGGESTIONS.project}

@@ -23,6 +23,7 @@ export function EngineCallScreen({
   carried = false,
   title,
   chatId,
+  account,
   onSend,
   onEnd,
   onFallback,
@@ -361,7 +362,7 @@ export function EngineCallScreen({
             onChange={chooseVoice}
           />
         )}
-        <UsagePills refreshKey={active} />
+        <UsagePills refreshKey={active} account={account} />
       </header>
 
       <div className="call-center">

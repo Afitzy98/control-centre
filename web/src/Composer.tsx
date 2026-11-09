@@ -282,6 +282,8 @@ interface Props {
   suggestions?: string[];
   /** Starts a voice call; offered in Send's place while the box is empty. */
   onCall?: () => void;
+  /** The Claude Code login the chat runs on, for the usage pills. */
+  account?: string;
   /** Shown beside the usage pills: the chat's context meter. */
   extra?: ReactNode;
   /** Resolves once the message is accepted; throw to keep the text and show the error. */
@@ -297,6 +299,7 @@ export function Composer({
   placeholder,
   autoFocus,
   working = false,
+  account,
   onStop,
   suggestions,
   onCall,
@@ -552,7 +555,7 @@ export function Composer({
           }}
         />
         {extra}
-        <UsagePills refreshKey={working} />
+        <UsagePills refreshKey={working} account={account} />
       </div>
     </form>
   );

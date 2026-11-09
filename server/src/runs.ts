@@ -10,6 +10,7 @@ import { supportsAdaptiveThinking } from './models.js';
 import { projectBrief } from './brief.js';
 import { imageBlock, plotsDir } from './uploads.js';
 import { recordRateLimit } from './usage.js';
+import { accountEnv } from './accounts.js';
 
 export type RunStatus = 'running' | 'waiting' | 'done' | 'error' | 'stopped' | 'interrupted';
 
@@ -191,6 +192,8 @@ interface ActiveRun {
   chatId: string;
   seq: number;
   project: Project;
+  /** The Claude Code login it runs on: its project's when it started. */
+  account: string;
   query?: AgentQuery;
   input: InputStream;
   /** Sent mid-run, waiting for the next turn boundary. */
@@ -725,6 +728,7 @@ export class RunManager {
       chatId: run.chat_id,
       seq: 0,
       project,
+      account: project.account,
       input: new InputStream(),
       queued: [],
       late: [],
@@ -949,7 +953,8 @@ export class RunManager {
       systemPrompt: { type: 'preset', preset: 'claude_code', append: `${SYSTEM_APPEND}\n\n${projectBrief(project)}` },
       // The run's id lets `scripts/service.sh deploy` tell its own run from the others a restart waits on.
       // CONTROL_CENTRE_PLOTS: where it can save plots it shows in its reply (served by /api/files).
-      env: { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: 'control-centre/0.1', CONTROL_CENTRE_RUN_ID: active.id, CONTROL_CENTRE_PLOTS: plotsDir() },
+      // On the project's Claude Code login (accounts.ts).
+      env: { ...accountEnv(active.account), CLAUDE_AGENT_SDK_CLIENT_APP: 'control-centre/0.1', CONTROL_CENTRE_RUN_ID: active.id, CONTROL_CENTRE_PLOTS: plotsDir() },
       canUseTool: (toolName, input, { signal, suggestions }) =>
         this.requestApproval(active, toolName, input, signal, suggestions),
       // A finished tool call is a turn boundary: Claude Code waits for these hooks before its next
@@ -1159,7 +1164,7 @@ export class RunManager {
       }
 
       case 'rate_limit_event':
-        recordRateLimit(m.rate_limit_info);
+        recordRateLimit(active.account, m.rate_limit_info);
         break;
 
       case 'result': {

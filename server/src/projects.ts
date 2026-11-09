@@ -4,6 +4,7 @@ import { existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { isAccount } from './accounts.js';
 import { config, expandHome } from './config.js';
 import { db } from './db.js';
 import { checkIconPath, findIcon } from './icons.js';
@@ -37,6 +38,8 @@ export interface Project {
   model: string | null;
   /** Path to a logo image; '' for none, null until one has been looked for. */
   icon: string | null;
+  /** The Claude Code login its runs use: '' for the Mac's own, else a token account's id. */
+  account: string;
   created_at: number;
   updated_at: number;
 }
@@ -55,6 +58,12 @@ function validateDir(rawPath: string): string {
     throw new ValidationError(`Not a folder: ${resolved}`);
   }
   return resolved;
+}
+
+function validateAccount(account: unknown): string {
+  if (account === undefined || account === null) return '';
+  if (typeof account !== 'string' || !isAccount(account)) throw new ValidationError(`Unknown account: ${account}`);
+  return account;
 }
 
 function validateProfile(profile: unknown): Profile {
@@ -77,6 +86,7 @@ export function createProject(input: {
   description?: string;
   profile?: Profile;
   model?: string | null;
+  account?: string;
 }): Project {
   const dir = validateDir(input.path);
   if (db.prepare('SELECT 1 FROM projects WHERE path = ?').get(dir)) {
@@ -91,20 +101,21 @@ export function createProject(input: {
     profile: validateProfile(input.profile),
     model: input.model?.trim() || null,
     icon: null,
+    account: validateAccount(input.account),
     created_at: now,
     updated_at: now,
   };
   project.icon = findIcon(project);
   db.prepare(
-    `INSERT INTO projects (id, name, path, description, profile, model, icon, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(project.id, project.name, project.path, project.description, project.profile, project.model, project.icon, now, now);
+    `INSERT INTO projects (id, name, path, description, profile, model, icon, account, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(project.id, project.name, project.path, project.description, project.profile, project.model, project.icon, project.account, now, now);
   return project;
 }
 
 export function updateProject(
   id: string,
-  patch: Partial<Pick<Project, 'name' | 'description' | 'profile' | 'model'> & { icon: string }>,
+  patch: Partial<Pick<Project, 'name' | 'description' | 'profile' | 'model' | 'account'> & { icon: string }>,
 ): Project {
   const current = getProject(id);
   if (!current) throw new ValidationError('Project not found');
@@ -120,12 +131,13 @@ export function updateProject(
     description: patch.description !== undefined ? patch.description.trim() : current.description,
     profile: patch.profile !== undefined ? validateProfile(patch.profile) : current.profile,
     model: patch.model !== undefined ? patch.model?.trim() || null : current.model,
+    account: patch.account !== undefined ? validateAccount(patch.account) : current.account,
     icon,
     updated_at: Date.now(),
   };
   db.prepare(
-    'UPDATE projects SET name = ?, description = ?, profile = ?, model = ?, icon = ?, updated_at = ? WHERE id = ?',
-  ).run(next.name, next.description, next.profile, next.model, next.icon, next.updated_at, id);
+    'UPDATE projects SET name = ?, description = ?, profile = ?, model = ?, icon = ?, account = ?, updated_at = ? WHERE id = ?',
+  ).run(next.name, next.description, next.profile, next.model, next.icon, next.account, next.updated_at, id);
   return next;
 }
 

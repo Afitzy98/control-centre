@@ -80,6 +80,7 @@ All in `.env`. After a change, run `scripts/service.sh restart`.
 | `CONTROL_TOKEN` | A login token for `http://127.0.0.1` and for scripts (`npm run token` makes one). |
 | `PROJECT_ROOTS` | Folders whose subfolders Add project offers, e.g. `~/code,~/research`. |
 | `ANTHROPIC_API_KEY` | Use an API key instead of your Claude Code login. |
+| `<NAME>_CLAUDE_CODE_OAUTH_TOKEN` | Another Claude account (e.g. `WORK_…`), from `claude setup-token`. Projects choose their account in Settings. |
 | `DEFAULT_PROFILE` | Permission mode for new projects: `auto`, `full`, `edits`, `ask` or `readonly`. |
 | `MAX_CONCURRENT_RUNS` | How many agents can work at once (default 3). |
 | `MAX_BUDGET_USD` | A cap on one run's estimated spend. |
@@ -105,6 +106,8 @@ Allow rules in your Claude Code settings still apply in Auto, Edits only and Ask
 ## Signing in to Claude
 
 With `ANTHROPIC_API_KEY` empty, agents use the Claude Code login on the Mac, and the usage meters show your plan's session and weekly use. With a key set, usage is billed to that Console account and the meters hide.
+
+To keep two subscriptions apart (say work and personal), sign the Mac in to one and run `claude setup-token` as the other, then put that token in `.env` as `WORK_CLAUDE_CODE_OAUTH_TOKEN` (any name works; it becomes the account's label). Each project's Settings then has an Account picker, its runs count against that account, and the meters show each account's session and weekly use.
 
 Anthropic's [legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance) says Pro and Max usage limits assume ordinary, individual use of Claude Code and the Agent SDK, and that products built on the Agent SDK should use API keys. Read it and decide which fits you.
 

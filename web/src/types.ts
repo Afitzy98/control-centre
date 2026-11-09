@@ -57,6 +57,8 @@ export interface Project {
   model: string | null;
   /** Path to its logo; '' for none, null when none was found. */
   icon: string | null;
+  /** The Claude Code login its runs use: '' for the Mac's own. */
+  account: string;
   created_at: number;
   updated_at: number;
   general: boolean;
@@ -82,6 +84,8 @@ export interface Chat {
   project_id: string;
   project_name: string;
   project_path?: string;
+  /** The Claude Code login its project runs on. */
+  account: string;
   /** The name you gave it; null when it goes by its first message. */
   title: string | null;
   runs: (Run & { active: boolean })[];
@@ -106,6 +110,8 @@ export interface Meta {
   projectRoots: string[];
   maxConcurrentRuns: number;
   auth: 'api-key' | 'claude-login';
+  /** Claude Code logins a project can run on, the Mac's own ('') first. */
+  accounts: { id: string; label: string }[];
   /** The running server's build. */
   build: string;
   /** A deploy waiting to restart the server onto its build, once these runs finish. */

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, usePolled } from '../api';
 import { Group, PageTitle, ProjectIcon, Skeleton } from '../components';
 import { Crumb, TopBar } from '../shell';
-import type { Profile, Project } from '../types';
+import type { Meta, Profile, Project } from '../types';
 import { defaultLabel, modelName, useModels } from '../models';
 import { PROFILE_LABEL, PROFILES, shortPath } from '../util';
 
@@ -56,6 +56,8 @@ function ProjectSettings({ project, onSaved }: { project: Project; onSaved: () =
   const [description, setDescription] = useState(project.description);
   const [profile, setProfile] = useState<Profile>(project.profile);
   const [model, setModel] = useState(project.model ?? '');
+  const [account, setAccount] = useState(project.account);
+  const accounts = usePolled<Meta>('/meta', 0).data?.accounts ?? [];
   const savedIcon = shortPath(project.icon ?? '');
   const [icon, setIcon] = useState(savedIcon);
   const [message, setMessage] = useState<string | null>(null);
@@ -64,11 +66,11 @@ function ProjectSettings({ project, onSaved }: { project: Project; onSaved: () =
   const other = models?.models.filter((m) => m.group === 'other') ?? [];
   const unknown = model && models && !models.models.some((m) => m.value === model);
 
-  useEffect(() => setMessage(null), [name, description, profile, model, icon]);
+  useEffect(() => setMessage(null), [name, description, profile, model, account, icon]);
 
   async function save() {
     try {
-      await api(`/projects/${project.id}`, { method: 'PATCH', body: { name, description, profile, model, ...(icon.trim() !== savedIcon ? { icon } : {}) } });
+      await api(`/projects/${project.id}`, { method: 'PATCH', body: { name, description, profile, model, account, ...(icon.trim() !== savedIcon ? { icon } : {}) } });
       setMessage('Saved');
       onSaved();
     } catch (e) {
@@ -124,6 +126,21 @@ function ProjectSettings({ project, onSaved }: { project: Project; onSaved: () =
           )}
         </select>
       </label>
+      {accounts.length > 1 && (
+        <>
+          <label className="form-cell">
+            <span>Account</span>
+            <select value={account} onChange={(e) => setAccount(e.target.value)}>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="form-hint">The Claude login its agents run on, and whose usage they count against. Chats carry on from where they were.</p>
+        </>
+      )}
       <label className="form-cell stacked">
         <span className="icon-label">
           Icon

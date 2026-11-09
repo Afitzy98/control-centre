@@ -83,6 +83,8 @@ export interface CallProps {
   title?: string;
   /** The chat the call is in, once there is one: the server keeps its agent ready while the call is on. */
   chatId?: string;
+  /** The Claude Code login the chat runs on, for the usage pills. */
+  account?: string;
   /** Sends what you said. Resolves once it's accepted. */
   /** cutOff: on a call, the sentence the agent's voice was saying when you talked over it. */
   onSend: (text: string, cutOff?: string) => Promise<void>;
@@ -142,7 +144,7 @@ export function CallBar(props: CallProps) {
  * then listens again. Tap the circle to send now, or to cut the agent off and talk. Approvals can
  * be answered with a yes or a no.
  */
-function LegacyCall({ events, drafts, active, pending, base, carried = false, title, chatId, onSend, onEnd, notice }: CallProps & { notice?: string | null }) {
+function LegacyCall({ events, drafts, active, pending, base, carried = false, title, chatId, account, onSend, onEnd, notice }: CallProps & { notice?: string | null }) {
   const [muted, setMuted] = useState(false);
   const [listening, setListening] = useState(false);
   // A carried call has just sent its first message: wait for the agent before listening.
@@ -678,7 +680,7 @@ function LegacyCall({ events, drafts, active, pending, base, carried = false, ti
           />
         )}
         {/* How much of the subscription is left: refreshed as each of the agent's turns ends. */}
-        <UsagePills refreshKey={active} />
+        <UsagePills refreshKey={active} account={account} />
       </header>
 
       <div className="call-center">

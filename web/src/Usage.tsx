@@ -1,10 +1,11 @@
 import { Gauge } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { api } from './api';
 
 // How much of the Claude subscription is used: the session (5 hour) and weekly windows, as
-// the latest run reported them. One poll feeds every meter on the page: the sidebar footer,
-// the phone's overview and the pills beside the composer.
+// the latest run reported them, for each account the projects run on (the Mac's own login and
+// any token accounts). One poll feeds every meter on the page: the sidebar footer and the
+// overview show every account, the pills beside the composer the chat's own.
 
 interface UsageWindow {
   name: string;
@@ -21,15 +22,22 @@ const TITLES: Record<string, { title: string; span: string }> = {
   seven_day_sonnet: { title: 'Weekly Sonnet', span: '7 days' },
 };
 
+interface AccountUsage {
+  /** '' for the Mac's own login. */
+  id: string;
+  label: string;
+  windows: UsageWindow[];
+}
+
 // --- One shared reading ------------------------------------------------------------
 
-let windows: UsageWindow[] | null = null;
+let accounts: AccountUsage[] | null = null;
 const listeners = new Set<() => void>();
 let timer: ReturnType<typeof setInterval> | undefined;
 
 async function refresh() {
   try {
-    windows = (await api<{ windows: UsageWindow[] }>('/usage')).windows;
+    accounts = (await api<{ accounts: AccountUsage[] }>('/usage')).accounts;
     listeners.forEach((l) => l());
   } catch {
     // keep the last reading
@@ -38,8 +46,8 @@ async function refresh() {
 
 const onVisible = () => document.visibilityState === 'visible' && void refresh();
 
-/** The latest windows, refreshed every 30 seconds while anything shows them, and on demand via `key`. */
-function useUsage(key?: unknown): UsageWindow[] | null {
+/** Each account's latest windows, refreshed every 30 seconds while anything shows them, and on demand via `key`. */
+function useUsage(key?: unknown): AccountUsage[] | null {
   const [, rerender] = useState(0);
   useEffect(() => {
     const listener = () => rerender((n) => n + 1);
@@ -63,7 +71,7 @@ function useUsage(key?: unknown): UsageWindow[] | null {
     const t = setInterval(() => tick((n) => n + 1), 60000);
     return () => clearInterval(t);
   }, []);
-  return windows;
+  return accounts;
 }
 
 // --- Wording -----------------------------------------------------------------------------
@@ -92,13 +100,14 @@ function describe(w: UsageWindow, now = Date.now()) {
   return { title: TITLES[w.name]?.title ?? w.name, span: TITLES[w.name]?.span ?? '', value, percent, level, when };
 }
 
-const asOf = (list: UsageWindow[]) => `as of ${span(Date.now() - Math.max(...list.map((w) => w.seenAt)))} ago`;
+const ago = (list: UsageWindow[]) => `${span(Date.now() - Math.max(...list.map((w) => w.seenAt)))} ago`;
+const asOf = (list: UsageWindow[]) => `as of ${ago(list)}`;
 
-const summary = (list: UsageWindow[]) =>
+const summary = (list: UsageWindow[], label = 'Claude') =>
   `${list.map((w) => {
     const d = describe(w);
     return `${d.title} ${d.value}, ${d.when}`;
-  }).join('. ')}. Claude usage ${asOf(list)}.`;
+  }).join('. ')}. ${label} usage ${asOf(list)}.`;
 
 function Bar({ percent, className }: { percent: number | null; className: string }) {
   return (
@@ -110,36 +119,70 @@ function Bar({ percent, className }: { percent: number | null; className: string
 
 // --- Meters: the sidebar footer and the phone's overview ---------------------------------
 
-/** Session and weekly, each with its share used and when it resets, and how old the reading is. */
-export function UsageMeters({ className = '' }: { className?: string }) {
-  const list = useUsage();
-  if (!list?.length) return null;
-  const shown = list.slice(0, 2);
+function Meter({ w }: { w: UsageWindow }) {
+  const d = describe(w);
   return (
-    <section className={`meters ${className}`} aria-label="Claude usage" title={summary(list)}>
-      {shown.map((w) => {
-        const d = describe(w);
-        return (
-          <div key={w.name} className={`meter ${d.level}`}>
-            <p className="meter-row">
-              <span className="meter-title">{d.title}</span>
-              <b>{d.value}</b>
-            </p>
-            <Bar percent={d.percent} className="meter-bar" />
-            <p className="meter-when">{d.when}</p>
-          </div>
-        );
-      })}
-      <p className="meters-asof">Claude usage {asOf(list)}</p>
+    <div className={`meter ${d.level}`}>
+      <p className="meter-row">
+        <span className="meter-title">{d.title}</span>
+        <b>{d.value}</b>
+      </p>
+      <Bar percent={d.percent} className="meter-bar" />
+      <p className="meter-when">{d.when}</p>
+    </div>
+  );
+}
+
+/**
+ * Session and weekly, each with its share used and when it resets, and how old the reading is.
+ * With more than one account, each gets a line with its name and the reading's age.
+ */
+export function UsageMeters({ className = '' }: { className?: string }) {
+  const all = useUsage();
+  if (!all?.some((a) => a.windows.length)) return null;
+  if (all.length === 1) {
+    const list = all[0].windows;
+    return (
+      <section className={`meters ${className}`} aria-label="Claude usage" title={summary(list)}>
+        {list.slice(0, 2).map((w) => (
+          <Meter key={w.name} w={w} />
+        ))}
+        <p className="meters-asof">Claude usage {asOf(list)}</p>
+      </section>
+    );
+  }
+  return (
+    <section
+      className={`meters meters-accounts ${className}`}
+      aria-label="Claude usage"
+      title={all.map((a) => (a.windows.length ? summary(a.windows, a.label) : `${a.label}: no reading yet.`)).join(' ')}
+    >
+      {all.map((a) => (
+        <Fragment key={a.id}>
+          <p className="meters-account">
+            <span>{a.label}</span>
+            <span>{a.windows.length ? ago(a.windows) : 'no reading yet'}</span>
+          </p>
+          {a.windows.slice(0, 2).map((w) => (
+            <Meter key={w.name} w={w} />
+          ))}
+        </Fragment>
+      ))}
     </section>
   );
 }
 
 // --- Pills beside the composer -------------------------------------------------------------
 
-/** Compact: the share used per window, tap for when each resets and how old the reading is. */
-export function UsagePills({ refreshKey }: { refreshKey?: unknown }) {
-  const list = useUsage(refreshKey);
+/**
+ * Compact: the share used per window on the chat's account, tap for when each resets and how old
+ * the reading is. With more than one account, the pills start with the account's name.
+ */
+export function UsagePills({ refreshKey, account = '' }: { refreshKey?: unknown; account?: string }) {
+  const all = useUsage(refreshKey);
+  const mine = all?.find((a) => a.id === account) ?? all?.[0];
+  const list = mine?.windows;
+  const named = (all?.length ?? 0) > 1 ? mine?.label : undefined;
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -152,11 +195,13 @@ export function UsagePills({ refreshKey }: { refreshKey?: unknown }) {
 
   if (!list?.length) return null;
   const shown = list.slice(0, 2);
+  const label = summary(list, named);
 
   return (
     <div className="usage" ref={ref}>
-      <button type="button" className="usage-pills" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={summary(list)} title={summary(list)}>
+      <button type="button" className="usage-pills" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={label} title={label}>
         <Gauge size={14} className="usage-icon" aria-hidden />
+        {named && <span className="usage-account">{named}</span>}
         {shown.map((w) => {
           const d = describe(w);
           return (
@@ -170,7 +215,7 @@ export function UsagePills({ refreshKey }: { refreshKey?: unknown }) {
       </button>
       {open && (
         <div className="usage-pop" role="dialog" aria-label="Claude usage">
-          <p className="usage-pop-title">Claude subscription</p>
+          <p className="usage-pop-title">{named ? `${named} account` : 'Claude subscription'}</p>
           {list.map((w) => {
             const d = describe(w);
             return (
