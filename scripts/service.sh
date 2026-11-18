@@ -26,6 +26,9 @@
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# onnxruntime-node (Kokoro on the CPU) otherwise fetches CUDA binaries on Linux x64, which the
+# app never uses, and that download can 404 and fail npm install.
+export ONNXRUNTIME_NODE_INSTALL_CUDA="${ONNXRUNTIME_NODE_INSTALL_CUDA:-skip}"
 
 case "$(uname)" in
   Darwin) PLATFORM=mac ;;

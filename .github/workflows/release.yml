@@ -26,6 +26,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+        env:
+          # onnxruntime-node (Kokoro on the CPU) otherwise fetches CUDA binaries on Linux x64,
+          # which the app never uses, and that download can 404 and fail the install.
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
       - name: Check commit messages
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
