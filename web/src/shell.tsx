@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronLeft, ListChecks, Menu, PanelLeftClose, PanelLeftOpen, Plus, SquarePen, X } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ListChecks, Menu, MessagesSquare, PanelLeftClose, PanelLeftOpen, Plus, SquarePen, X } from 'lucide-react';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { usePolled } from './api';
 import { ProjectIcon, Spinner, Unread } from './components';
@@ -8,6 +8,7 @@ import type { ChatSummary, Project, Run } from './types';
 import { MacStatsSide } from './MacStats';
 import { UsageMeters } from './Usage';
 import { useTaskCounts } from './Tasks';
+import { useMessagingCount } from './Messages';
 
 // The app around every screen: the sidebar (a drawer on a phone), and the data it shares
 // with the pages, so the project list and live runs are fetched once.
@@ -71,7 +72,7 @@ export function ShellProvider({ route, children }: { route: string[]; children: 
   return (
     <ShellContext.Provider value={shell}>
       <div className={`app ${drawer ? 'drawer-open' : ''}`}>
-        <Sidebar onClose={() => setDrawer(false)} onTasks={section === 'tasks' || section === 't'} />
+        <Sidebar onClose={() => setDrawer(false)} onTasks={section === 'tasks' || section === 't'} onMessages={section === 'messages'} />
         <div className="scrim" onClick={() => setDrawer(false)} aria-hidden />
         {children}
       </div>
@@ -82,8 +83,9 @@ export function ShellProvider({ route, children }: { route: string[]; children: 
 const byName = (a: Project, b: Project) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 const SIDE_CHATS = 5;
 
-function Sidebar({ onClose, onTasks }: { onClose: () => void; onTasks: boolean }) {
+function Sidebar({ onClose, onTasks, onMessages }: { onClose: () => void; onTasks: boolean; onMessages: boolean }) {
   const { projects, live, activeProjectId, activeChatId } = useShell();
+  const pausedPairs = useMessagingCount();
   const taskCounts = useTaskCounts();
   const openTasks = Object.values(taskCounts ?? {}).reduce((n, c) => n + c, 0);
   const [collapsed, setCollapsed] = useState(() => document.documentElement.classList.contains('side-collapsed'));
@@ -158,6 +160,22 @@ function Sidebar({ onClose, onTasks }: { onClose: () => void; onTasks: boolean }
             </span>
             <span className="side-label">Tasks</span>
             {openTasks > 0 && <span className="side-num">{openTasks}</span>}
+          </a>
+          <a
+            href="#/messages"
+            className={`side-row ${onMessages ? 'active current' : ''}`}
+            aria-current={onMessages ? 'page' : undefined}
+            title="Messages between chats"
+          >
+            <span className="side-icon">
+              <MessagesSquare size={20} />
+            </span>
+            <span className="side-label">Messages</span>
+            {pausedPairs > 0 && (
+              <span className="side-num" title="Paused, waiting for you">
+                {pausedPairs}
+              </span>
+            )}
           </a>
           {general && <ProjectRow project={general} active={activeProjectId === general.id} activeChatId={activeChatId} />}
         </div>

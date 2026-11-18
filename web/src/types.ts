@@ -94,6 +94,70 @@ export interface Chat {
   autoCompactPercent: number;
   /** The task it was started from. */
   task: { projectId: string; ref: string } | null;
+  /** Its address for other chats' agents, and what's going on between them. */
+  messaging: ChatMessaging;
+}
+
+/** A chat as messaging names it. */
+export interface ChatRef {
+  chatId: string;
+  /** Like sodax-mm/allocator. */
+  address: string;
+  title: string;
+  project: string;
+  /** Deleted: the address is the one it had. */
+  deleted?: boolean;
+}
+
+export interface ChatMessaging {
+  address: string;
+  /** Takes messages from chats in its project, and from chats in other projects. */
+  acceptProject: boolean;
+  acceptOther: boolean;
+  /** Chats it has used up its turns with: they wait for you. */
+  paused: ChatRef[];
+  /** Messages from other chats waiting for it. */
+  queued: number;
+  /** Turns other chats' agents started here, and what they cost. */
+  agentTurns: number;
+  costUsd: number;
+  tokens: number;
+  /** All agent messaging is paused. */
+  globalPaused: boolean;
+}
+
+export type AgentMessageStatus = 'queued' | 'delivered' | 'failed';
+
+/** A message between two chats' agents. */
+export interface AgentMessage {
+  id: string;
+  fromChat: string;
+  fromAddress: string;
+  toChat: string;
+  toAddress: string;
+  body: string;
+  replyTo: string | null;
+  createdAt: number;
+  status: AgentMessageStatus;
+  error: string | null;
+  startedTurn: boolean;
+  deliveredRun: string | null;
+  costUsd: number | null;
+  tokens: number | null;
+}
+
+/** Two chats that have messaged each other. */
+export interface AgentThread {
+  a: ChatRef;
+  b: ChatRef;
+  count: number;
+  queued: number;
+  lastAt: number;
+  last: { from: string; body: string } | null;
+  paused: boolean;
+  turns: number;
+  costUsd: number;
+  tokens: number;
 }
 
 export interface DiscoveredFolder {

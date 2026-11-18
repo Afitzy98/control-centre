@@ -89,6 +89,10 @@ export function describeTool(name: string, input: any, base?: string): { verb: s
       return { verb: 'Delegated', target: i.description ?? '' };
     case 'TodoWrite':
       return { verb: 'Updated the plan', target: '' };
+    case 'mcp__control-centre__list_chats':
+      return { verb: 'Listed the chats', target: i.query ?? '' };
+    case 'mcp__control-centre__send_message':
+      return { verb: 'Messaged', target: i.to ?? '' };
     default: {
       const s = ['description', 'command', 'query', 'path', 'url'].map((k) => i[k]).find((v) => typeof v === 'string');
       return { verb: name.replace(/^mcp__[^_]+__/, ''), target: s ?? '' };

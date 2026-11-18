@@ -6,6 +6,7 @@ import { CallBar, carryCall, takeCall } from '../Call';
 import { openChatMenu } from '../ChatMenu';
 import { Composer } from '../Composer';
 import { ContextPill } from '../Context';
+import { AddressChip, AgentBubble, AgentStatus, agentStatuses, PausedBanner } from '../Messages';
 import { modelName, useModels } from '../models';
 import { Crumb, TopBar, useShell } from '../shell';
 import { ApprovalSheet, BlockView, buildTranscript, SentImages } from '../transcript';
@@ -206,8 +207,10 @@ export function ChatPage({ id }: { id: string }) {
     return [...byRun.entries()].map(([runId, runEvents]) => ({ runId, events: runEvents, ...buildTranscript(runEvents) }));
   }, [events]);
 
-  // Refresh the chat's runs whenever a run joins, changes status or ends.
-  const changes = events.filter((e) => e.type === 'status' || e.type === 'end' || e.type === 'prompt').length;
+  // Refresh the chat's runs whenever a run joins, changes status or ends, or messaging with another chat pauses or resumes.
+  const changes = events.filter((e) => ['status', 'end', 'prompt', 'agent_paused', 'agent_resumed'].includes(e.type)).length;
+  // What became of the messages it sent other chats.
+  const statuses = useMemo(() => agentStatuses(events), [events]);
   // And when it's renamed (refreshAll), so its new name shows.
   const [renamed, setRenamed] = useState(0);
   useEffect(() => {
@@ -337,6 +340,11 @@ export function ChatPage({ id }: { id: string }) {
     const r = e.currentTarget.getBoundingClientRect();
     openChatMenu({ id: chat.id, title, projectId: chat.project_id }, { x: r.right - 220, y: r.bottom + 4 });
   };
+  const openMessaging = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (!chat) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    openChatMenu({ id: chat.id, title, projectId: chat.project_id }, { x: r.left, y: r.bottom + 4 }, 'messages');
+  };
   const more = (
     <button type="button" className="icon-btn" onClick={openMenu} aria-label="Rename or delete this chat" disabled={!chat}>
       <Ellipsis size={22} />
@@ -350,6 +358,7 @@ export function ChatPage({ id }: { id: string }) {
     <div className="chat">
       <TopBar back={back} title={title} subtitle={chat && [chat.project_name, started].join(' · ')} actions={more} />
 
+      <AgentStatus.Provider value={statuses}>
       <div className="thread">
         <header className="chat-head">
           <Crumb {...back} />
@@ -365,10 +374,15 @@ export function ChatPage({ id }: { id: string }) {
           )}
         </header>
 
-        {chat?.task && (
-          <a href={taskHref(chat.task)} className="task-chip">
-            <ListChecks size={15} strokeWidth={2.4} /> {/^\d+$/.test(chat.task.ref) ? `Task #${chat.task.ref}` : 'From a task'}
-          </a>
+        {chat && (
+          <div className="chat-chips">
+            {chat.task && (
+              <a href={taskHref(chat.task)} className="task-chip">
+                <ListChecks size={15} strokeWidth={2.4} /> {/^\d+$/.test(chat.task.ref) ? `Task #${chat.task.ref}` : 'From a task'}
+              </a>
+            )}
+            <AddressChip messaging={chat.messaging} onOpen={openMessaging} />
+          </div>
         )}
         {!ready && <Skeleton rows={2} />}
         {ready && earlier > 0 && (
@@ -387,6 +401,8 @@ export function ChatPage({ id }: { id: string }) {
           // A run that only compacts has no message of yours to show.
           const prompt = promptData?.compact ? undefined : (promptData?.prompt as string | undefined);
           const images = promptData?.images as string[] | undefined;
+          // Started by another chat's agent: its message, marked as such, not a bubble of yours.
+          const agent = promptData?.agent as { id: string; from: string; fromChat: string; replyTo: string | null } | undefined;
           const info = chat?.runs.find((r) => r.id === run.runId);
           const status = statusOf(run.events, info);
           const live = run === last && active;
@@ -394,8 +410,18 @@ export function ChatPage({ id }: { id: string }) {
           return (
             <section className="turn" key={run.runId}>
               {(i > 0 || earlier > 0) && promptData && !promptData.resumedFrom && <p className="turn-note">New session. The agent has none of the chat above.</p>}
+              {agent && (
+                <p className="turn-badge">
+                  Started by <a href={`#/c/${agent.fromChat}`}>{agent.from}</a>
+                </p>
+              )}
+              {agent && prompt ? (
+                <AgentBubble
+                  note={{ id: agent.id, direction: 'in', peerChat: agent.fromChat, peerAddress: agent.from, body: prompt, replyTo: agent.replyTo, at: run.events[0]?.at ?? 0 }}
+                />
+              ) : null}
               {images?.length ? <SentImages ids={images} /> : null}
-              {prompt && !(images?.length && prompt === 'Image') && <p className="bubble">{prompt}</p>}
+              {prompt && !agent && !(images?.length && prompt === 'Image') && <p className="bubble">{prompt}</p>}
               {run.blocks.map((block) => (
                 <BlockView key={block.key} block={block} base={base} live={live} chatId={id} onRephrase={flagged && run === last ? rephrase : undefined} />
               ))}
@@ -403,6 +429,7 @@ export function ChatPage({ id }: { id: string }) {
             </section>
           );
         })}
+        {ready && chat && <PausedBanner chatId={id} messaging={chat.messaging} onResumed={() => setRenamed((n) => n + 1)} />}
         {active && <BackgroundOutput tasks={background} outputs={outputs} />}
         {active &&
           (pending ? (
@@ -413,6 +440,7 @@ export function ChatPage({ id }: { id: string }) {
             <LiveOutput draft={draft} since={since} now={now} toolRunning={toolRunning} waiting={waiting} compacting={compacting} background={background} />
           ))}
       </div>
+      </AgentStatus.Provider>
 
       {/* A call takes the whole screen, like a phone call: the chat carries on underneath. */}
       {calling && (

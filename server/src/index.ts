@@ -30,6 +30,7 @@ import { readStats } from './stats.js';
 import { readAllUsage } from './usage.js';
 import { ACCOUNTS } from './accounts.js';
 import { checkSwitch, currentSwitch, endSwitch, startSwitch } from './switch.js';
+import { Messaging } from './messaging.js';
 import { chatTask, createTask, deleteTask, getTask, linkChat, listTasks, NotFound, openCounts, taskNote, updateTask, type TaskState } from './tasks.js';
 
 ensureGeneralProject();
@@ -37,6 +38,8 @@ fillMissingIcons();
 void refreshModels();
 
 const runs = new RunManager(await loadAgent());
+// Messages between chats' agents: routes them, and gives every run the tools to send them.
+const messaging = new Messaging(runs);
 const app = express();
 
 app.set('trust proxy', 'loopback'); // Tailscale Serve connects from localhost
@@ -242,6 +245,7 @@ app.post('/api/runs', async (req, res) => {
     note: task ? taskNote(task) : undefined,
   });
   if (task) linkChat(run.chat_id, project.id, task.ref);
+  messaging.userWrote(run.chat_id);
   res.status(201).json(run);
 });
 
@@ -272,6 +276,8 @@ app.get('/api/chats/:id', (req, res) => {
     autoCompactPercent: config.autoCompactPercent,
     // The task it was started from, if any.
     task: chatTask(req.params.id),
+    // Its address for other chats' agents, which chats it takes messages from, and pairs waiting for you.
+    messaging: messaging.chatInfo(req.params.id),
   });
 });
 
@@ -338,7 +344,41 @@ app.post('/api/chats/:id/messages', (req, res) => {
     images: checkImages(images),
     fresh: fresh === true,
   });
+  messaging.userWrote(req.params.id);
   res.status(201).json(result.run ? { run: result.run } : { queued: true, eventId: result.eventId });
+});
+
+// --- Messages between chats' agents ------------------------------------------------------
+
+// A chat's address and which chats it takes messages from.
+app.patch('/api/chats/:id/messaging', (req, res) => {
+  if (!runs.chatRuns(req.params.id).length) return void res.status(404).json({ error: 'Chat not found' });
+  const { address, acceptProject, acceptOther } = req.body ?? {};
+  res.json(messaging.updateChat(req.params.id, { address, acceptProject, acceptOther }));
+});
+
+// Every pair of chats that have messaged (only those touching a project's chats with ?projectId=), and the global pause.
+app.get('/api/messaging', (req, res) => {
+  const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+  res.json({ paused: messaging.globalPaused(), threads: messaging.threads(projectId) });
+});
+
+// Pauses or resumes all agent messaging: while paused, messages wait.
+app.post('/api/messaging', (req, res) => {
+  if (typeof req.body?.paused !== 'boolean') throw new ValidationError('paused must be true or false');
+  messaging.setGlobalPaused(req.body.paused);
+  res.json({ paused: messaging.globalPaused() });
+});
+
+// The messages between two chats, oldest first.
+app.get('/api/messaging/:a/:b', (req, res) => {
+  res.json(messaging.thread(req.params.a, req.params.b));
+});
+
+// Two chats used up their turns without you: give them a fresh budget.
+app.post('/api/messaging/:a/:b/resume', (req, res) => {
+  messaging.resume(req.params.a, req.params.b);
+  res.json({ ok: true });
 });
 
 // Withdraws a message the agent hasn't been handed yet.

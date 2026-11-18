@@ -96,6 +96,48 @@ if (!hadSeen) db.prepare('INSERT OR IGNORE INTO chat_seen SELECT DISTINCT chat_i
 // A name you gave a chat; without one it's called by its first message.
 db.exec('CREATE TABLE IF NOT EXISTS chat_titles (chat_id TEXT PRIMARY KEY, title TEXT NOT NULL)');
 
+// Agent-to-agent messages (messaging.ts). Each chat has an address other agents send to, and
+// says whether it takes messages from chats in its project and from other projects. user_at: when
+// you last wrote in it, which resets the loop budget between it and the chats it talks to.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS chat_addresses (
+    chat_id        TEXT PRIMARY KEY,
+    address        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    accept_project INTEGER NOT NULL DEFAULT 1,
+    accept_other   INTEGER NOT NULL DEFAULT 0,
+    user_at        INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS agent_messages (
+    id            TEXT PRIMARY KEY,
+    from_chat     TEXT NOT NULL,
+    from_run      TEXT,
+    from_address  TEXT NOT NULL,
+    to_chat       TEXT NOT NULL,
+    to_address    TEXT NOT NULL,
+    body          TEXT NOT NULL,
+    reply_to      TEXT,
+    created_at    INTEGER NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'queued',
+    delivered_run TEXT,
+    delivered_at  INTEGER,
+    started_turn  INTEGER NOT NULL DEFAULT 0,
+    error         TEXT,
+    notified      INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE INDEX IF NOT EXISTS agent_messages_to ON agent_messages(to_chat, status);
+  CREATE INDEX IF NOT EXISTS agent_messages_from ON agent_messages(from_chat);
+  CREATE TABLE IF NOT EXISTS agent_pairs (
+    a        TEXT NOT NULL,
+    b        TEXT NOT NULL,
+    reset_at INTEGER NOT NULL DEFAULT 0,
+    paused   INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (a, b)
+  );
+`);
+// The agent message a run was started to answer, and the tokens it used (as its cost is kept).
+if (!runColumns.some((c) => c.name === 'agent_message')) db.exec('ALTER TABLE runs ADD COLUMN agent_message TEXT');
+if (!runColumns.some((c) => c.name === 'tokens')) db.exec('ALTER TABLE runs ADD COLUMN tokens INTEGER');
+
 // Runs that were live when the service last stopped can't be picked up again.
 db.prepare(
   `UPDATE runs SET status = 'interrupted', finished_at = ? WHERE status IN ('running', 'waiting')`,

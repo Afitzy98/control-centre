@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentQuery, StartAgent } from './agent.js';
 import { APP_ROOT } from './config.js';
+import { runTools } from './messaging.js';
 
 // A scripted stand-in for the SDK, enabled with FAKE_AGENT=1. It explores, edits a file, then
 // asks to run a command (unless the run has full access) — enough to exercise the UI. Like the
@@ -16,6 +17,9 @@ import { APP_ROOT } from './config.js';
 // a diagram and a picture by path, to try how they're drawn and opened. One that mentions "question" asks
 // two (AskUserQuestion, one of them multi-select) and replies with the answers. Each turn fills a fifth of a 1M context window
 // (FAKE_AGENT_CONTEXT_STEP), and /compact brings it back down, so compaction can be tried too.
+// Messaging between chats: "message some/chat: hello" sends one, "list chats" lists them; a message
+// from another agent is answered once with reply_to (a reply isn't answered), except that one
+// saying "ping" is always answered with "ping", to try the loop guard.
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const msg = (m: Record<string, unknown>) => m as unknown as SDKMessage;
@@ -237,6 +241,64 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
     return summary;
   }
 
+  /** Calls one of the control centre's messaging tools, as the real agent would. */
+  async function* controlTool(name: 'list_chats' | 'send_message', input: Record<string, string | undefined>): AsyncGenerator<SDKMessage, string> {
+    const id = randomUUID();
+    yield* startMessage();
+    yield assistant([{ type: 'tool_use', id, name: `mcp__control-centre__${name}`, input }]);
+    await sleep(stepMs);
+    const handlers = runTools.get(String(options.env?.CONTROL_CENTRE_RUN_ID));
+    let output: string;
+    let failed = false;
+    try {
+      if (!handlers) throw new Error('No control-centre tools in this run');
+      output = name === 'list_chats' ? handlers.list(input.query) : handlers.send(input.to!, input.message!, input.reply_to);
+    } catch (err) {
+      output = (err as Error).message;
+      failed = true;
+    }
+    yield toolResult(id, output, failed);
+    for (const text of await boundary(id)) heard.push(text);
+    return output;
+  }
+
+  /** A turn about messaging other chats, or answering one: null when the prompt isn't one. */
+  async function* messagingTurn(prompt: string): AsyncGenerator<SDKMessage, string | null> {
+    const incoming = /^<agent-message from="([^"]+)" id="([^"]+)"(?: reply_to="([^"]+)")?>\n([\s\S]*)\n<\/agent-message>/.exec(prompt);
+    if (incoming) {
+      const [, from, id, replyTo, body] = incoming;
+      if (/\bping\b/i.test(body)) {
+        const out = yield* controlTool('send_message', { to: from, message: 'ping', reply_to: id });
+        return `Pinged ${from} back. (${out})`;
+      }
+      if (replyTo) {
+        const summary = `${from} answered: “${body.slice(0, 120)}”. Nothing more to send.`;
+        yield* say(summary);
+        return summary;
+      }
+      yield* say(`A message from ${from}. Checking, then answering.`);
+      yield* tool('Read', { file_path: `${cwd}/README.md` }, '# Project\n\nRun it with `npm start`.');
+      const out = yield* controlTool('send_message', { to: from, message: `Got it: “${body.slice(0, 200)}”. The README says to run it with npm start.`, reply_to: id });
+      const summary = `Answered ${from}. (${out})`;
+      yield* say(summary);
+      return summary;
+    }
+    const send = /\bmessage\s+@?([\w.-]+\/[\w.-]+)\s*[:,-]?\s*([\s\S]*)/i.exec(prompt);
+    if (send) {
+      const out = yield* controlTool('send_message', { to: send[1], message: send[2].trim() || 'Hello from the other chat.' });
+      const summary = `Sent it. ${out}`;
+      yield* say(summary);
+      return summary;
+    }
+    if (/\blist chats\b/i.test(prompt)) {
+      const out = yield* controlTool('list_chats', {});
+      const summary = `These are the chats I can message:\n\n\`\`\`\n${out}\n\`\`\``;
+      yield* say(summary);
+      return summary;
+    }
+    return null;
+  }
+
   /** A turn on a voice call: short spoken sentences, a question back, one quick look at a file. */
   async function* voiceTurn(said: string): AsyncGenerator<SDKMessage, string> {
     yield* say(`Okay. You said ${said.slice(0, 80)}. Let me check one thing in the project.`);
@@ -281,6 +343,19 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
       }
       // A chat started from a task carries the task ahead of what you wrote; the script answers your words.
       prompt = prompt.replace(/^<task>.*?<\/task>\s*/s, '');
+      // Sends of its own that failed are mentioned, then it carries on.
+      const failures = /^(?:<agent-message-failed[^>]*>.*?<\/agent-message-failed>\s*)+/s.exec(prompt);
+      if (failures) {
+        prompt = prompt.slice(failures[0].length);
+        yield* say(`A message I sent earlier didn't get through: ${failures[0].replace(/<[^>]+>/g, ' ').trim()}`);
+      }
+      const messaged = yield* messagingTurn(prompt);
+      if (messaged !== null) {
+        if (interrupted) return;
+        yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: messaged, total_cost_usd: 0.0105 * turn, duration_ms: Date.now() - started, num_turns: 2 * turn, modelUsage: { fake: { inputTokens: 1200 * turn, outputTokens: 300 * turn } } });
+        prompt = await nextPrompt();
+        continue;
+      }
       const voice = /^<voice-call>.*?<\/voice-call>\s*(?:<cut-off>.*?<\/cut-off>\s*)?/s.exec(prompt);
       const summary = yield* voice
         ? voiceTurn(prompt.slice(voice[0].length))

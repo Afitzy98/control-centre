@@ -4,6 +4,7 @@ import { api } from './api';
 import { uploadUrl } from './attachments';
 import { Markdown, Spinner } from './components';
 import { openLightbox } from './Lightbox';
+import { AgentBubble, SEND_TOOL, type AgentNote } from './Messages';
 import { EFFORT_LABEL, modelName, useModels, type Effort } from './models';
 import type { RunEvent } from './types';
 import { describeTool, duration, shortPath } from './util';
@@ -31,7 +32,8 @@ export type Block =
   | { key: string; kind: 'error'; message: string }
   | { key: string; kind: 'user'; message: UserMessage }
   | { key: string; kind: 'compact'; compact: Compaction }
-  | { key: string; kind: 'flagged'; message: string };
+  | { key: string; kind: 'flagged'; message: string }
+  | { key: string; kind: 'agent'; note: AgentNote };
 
 /** The conversation being summarised to free up context: after a long turn, when you asked, or at Claude Code's limit. */
 export interface Compaction {
@@ -64,6 +66,8 @@ const isFlagged = (text?: string | null) => !!text && text.startsWith('API Error
 export function buildTranscript(events: RunEvent[]) {
   const blocks: Block[] = [];
   const tools = new Map<string, ToolItem>();
+  // Sends to other chats show as their message instead, unless the send failed.
+  const sends = new Set<string>();
   const byApproval = new Map<string, ToolItem>();
   const approvals = new Map<string, Approval>();
   const resolved = new Set<string>();
@@ -89,6 +93,10 @@ export function buildTranscript(events: RunEvent[]) {
         const item: ToolItem = { key: `u${e.seq}`, id: d.id, name: d.name, input: d.input };
         tools.set(d.id, item);
         lastTool = item;
+        if (d.name === SEND_TOOL) {
+          sends.add(d.id);
+          break;
+        }
         const prev = blocks[blocks.length - 1];
         if (prev?.kind === 'tools') prev.tools.push(item);
         else blocks.push({ key: `g${e.seq}`, kind: 'tools', tools: [item] });
@@ -99,9 +107,17 @@ export function buildTranscript(events: RunEvent[]) {
         if (item) {
           item.output = d.output;
           item.isError = d.isError;
+          if (sends.has(d.toolUseId) && d.isError) blocks.push({ key: `g${e.seq}`, kind: 'tools', tools: [item] });
         }
         break;
       }
+      case 'agent_message':
+        blocks.push({
+          key: `a${e.seq}`,
+          kind: 'agent',
+          note: { id: d.id, direction: d.direction, peerChat: d.peerChat, peerAddress: d.peerAddress, body: d.body, replyTo: d.replyTo ?? null, at: e.at },
+        });
+        break;
       case 'approval':
         approvals.set(d.approvalId, { approvalId: d.approvalId, toolName: d.toolName, input: d.input });
         if (lastTool && lastTool.name === d.toolName && lastTool.output === undefined) {
@@ -183,6 +199,8 @@ export function BlockView({ block, base, live = false, chatId, onRephrase }: { b
       return <SentMessage message={block.message} live={live} chatId={chatId} />;
     case 'init':
       return null;
+    case 'agent':
+      return <AgentBubble note={block.note} />;
     case 'text':
       return <Markdown text={block.text} />;
     case 'tools':

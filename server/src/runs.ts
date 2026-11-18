@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { closeSync, fstatSync, mkdirSync, openSync, readSync } from 'node:fs';
-import type { EffortLevel, HookCallbackMatcher, Options, PermissionResult, PermissionUpdate, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { EffortLevel, HookCallbackMatcher, McpServerConfig, Options, PermissionResult, PermissionUpdate, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentQuery, StartAgent } from './agent.js';
 import { config } from './config.js';
 import { db } from './db.js';
@@ -38,6 +38,10 @@ export interface Run {
   finished_at: number | null;
   /** When its agent last finished a turn with nothing queued: the run itself may stay open on background work. */
   replied_at: number | null;
+  /** The agent message (messaging.ts) it was started to answer. */
+  agent_message: string | null;
+  /** Tokens it used, as Claude Code counted them with its cost. */
+  tokens: number | null;
 }
 
 export interface RunEvent {
@@ -84,6 +88,35 @@ type CompactTrigger = 'auto' | 'manual' | 'limit';
 interface PendingApproval {
   resolve: (decision: { decision: ApprovalDecision; message?: string; answers?: Answers }) => void;
 }
+
+/** A message from the agent in another chat, as it's handed to this one. */
+export interface InboundMessage {
+  id: string;
+  /** The sender's address. */
+  from: string;
+  fromChat: string;
+  body: string;
+  replyTo: string | null;
+}
+
+/** The router for messages between chats' agents (messaging.ts), as the run manager uses it. */
+export interface Inbox {
+  address(chatId: string): string;
+  /** The system prompt's note on messaging, with the chat's address. */
+  systemNote(chatId: string): string;
+  /** The tools an agent sends and lists with. */
+  tools(ctx: { chatId: string; runId: string }): McpServerConfig;
+  /** Messages to hand a run now (marked delivered). `startsTurn`: the agent is between turns, so at most one, if the guardrails allow. */
+  take(chatId: string, runId: string, startsTurn: boolean): InboundMessage[];
+  /** Sends of this chat's that failed since its agent last heard, to tell it. */
+  notices(chatId: string): string | null;
+  runEnded(run: { chatId: string; runId: string; status: RunStatus; error: string | null; agentMessage: string | null }): void;
+  chatDeleted(chatId: string): void;
+}
+
+/** How a message from another chat's agent reaches this one: marked as such, never as the user. */
+const forAgentMessage = (m: InboundMessage) =>
+  `<agent-message from="${m.from}" id="${m.id}"${m.replyTo ? ` reply_to="${m.replyTo}"` : ''}>\n${m.body.replaceAll('</agent-message>', '<\\/agent-message>')}\n</agent-message>`;
 
 /** Options a message sent mid-run carries, used if it ends up starting a follow-up run. */
 export interface MessageOptions {
@@ -238,6 +271,8 @@ interface ActiveRun {
   compacting?: CompactTrigger;
   /** Compact was asked for while the agent worked: it runs when the work is done. */
   compactWhenDone?: boolean;
+  /** The message from another chat's agent it was started for. */
+  agentMessage?: InboundMessage;
   /** The model init reported, and the context the latest top-level response used: a fallback measure. */
   model?: string;
   contextTokens?: number;
@@ -262,6 +297,8 @@ export interface LiveRun {
   since: number;
 }
 
+/** The in-process MCP server with the messaging tools: its tools are mcp__control-centre__*. */
+const MESSAGING_SERVER = 'control-centre';
 const READ_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'TodoWrite', 'Agent', 'Task'];
 const WRITE_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash'];
 const MAX_TEXT = 4000;
@@ -397,6 +434,8 @@ export class RunManager {
   private active = new Map<string, ActiveRun>();
   private chatListeners = new Map<string, Set<(event: ChatEvent) => void>>();
   private transientListeners = new Map<string, Set<(event: TransientEvent) => void>>();
+  /** Messages between chats' agents: set by the router (messaging.ts) as it starts. */
+  inbox?: Inbox;
 
   constructor(private startAgent: StartAgent) {}
 
@@ -506,6 +545,7 @@ export class RunManager {
     db.prepare('DELETE FROM chat_titles WHERE chat_id = ?').run(chatId);
     db.prepare('DELETE FROM chat_seen WHERE chat_id = ?').run(chatId);
     this.calls.delete(chatId);
+    this.inbox?.chatDeleted(chatId);
   }
 
   /** Unread runs in each project's chats. */
@@ -575,6 +615,46 @@ export class RunManager {
 
   isChatActive(chatId: string): boolean {
     return [...this.active.values()].some((run) => run.chatId === chatId);
+  }
+
+  /**
+   * Where a chat's agent is, for a message from another chat: idle (no run), held between turns (for
+   * a call or background work), working (it takes messages at its next step), or closing (its input
+   * has closed; a message waits for it to end).
+   */
+  chatState(chatId: string): 'idle' | 'held' | 'working' | 'closing' {
+    const run = [...this.active.values()].find((r) => r.chatId === chatId);
+    if (!run) return 'idle';
+    if (run.input.closed || run.stopping) return 'closing';
+    return run.heldForCall || run.heldForBackground ? 'held' : 'working';
+  }
+
+  /** A run held between turns takes what's waiting for it from other chats, starting a turn. */
+  wake(chatId: string): boolean {
+    const run = [...this.active.values()].find((r) => r.chatId === chatId);
+    if (!run || !(run.heldForCall || run.heldForBackground)) return false;
+    if (!this.deliver(run, true)) return false;
+    run.heldForCall = run.heldForBackground = false;
+    return true;
+  }
+
+  /**
+   * Adds an event to a chat: to its running run, or after the end of its latest one. For what
+   * happens to a chat from outside its runs, such as a message it sent being delivered.
+   */
+  emitToChat(chatId: string, type: string, data: Record<string, unknown>): number | undefined {
+    const active = [...this.active.values()].find((r) => r.chatId === chatId);
+    if (active) return this.emit(active, type, data);
+    const last = db.prepare('SELECT id FROM runs WHERE chat_id = ? ORDER BY created_at DESC LIMIT 1').get(chatId) as { id: string } | undefined;
+    if (!last) return undefined;
+    const { seq } = db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM events WHERE run_id = ?').get(last.id) as { seq: number };
+    const at = Date.now();
+    const { lastInsertRowid } = db
+      .prepare('INSERT INTO events (run_id, seq, type, data, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(last.id, seq, type, JSON.stringify(data), at);
+    const event: ChatEvent = { id: Number(lastInsertRowid), seq, type, data, at, runId: last.id };
+    for (const listener of this.chatListeners.get(chatId) ?? []) listener(event);
+    return event.id;
   }
 
   /** Subscribe to every new event in a chat, including runs that join it later. */
@@ -681,6 +761,8 @@ export class RunManager {
       note?: string;
       /** A new session in this chat, not a resume: the agent has none of the chat so far. */
       fresh?: boolean;
+      /** Started to read a message from another chat's agent: that's its input, not a prompt of yours. */
+      agentMessage?: InboundMessage;
     } = {},
   ): Run {
     if (!prompt.trim() && !opts.images?.length) throw new ValidationError('Prompt is empty');
@@ -723,11 +805,13 @@ export class RunManager {
       created_at: now,
       finished_at: null,
       replied_at: null,
+      agent_message: opts.agentMessage?.id ?? null,
+      tokens: null,
     };
     db.prepare(
-      `INSERT INTO runs (id, project_id, chat_id, resumed_from, prompt, profile, model, effort, fast, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(run.id, run.project_id, run.chat_id, run.resumed_from, run.prompt, run.profile, run.model, run.effort, run.fast, run.status, now);
+      `INSERT INTO runs (id, project_id, chat_id, resumed_from, prompt, profile, model, effort, fast, status, created_at, agent_message)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(run.id, run.project_id, run.chat_id, run.resumed_from, run.prompt, run.profile, run.model, run.effort, run.fast, run.status, now, run.agent_message);
 
     const active: ActiveRun = {
       id: run.id,
@@ -741,6 +825,7 @@ export class RunManager {
       voice: Boolean(opts.voice),
       images: opts.images,
       note: opts.note,
+      agentMessage: opts.agentMessage,
       compactRun: Boolean(opts.compact),
       background: [],
       outputs: new Map(),
@@ -888,13 +973,28 @@ export class RunManager {
     }
   }
 
-  /** Hands every queued message to the agent: called at turn boundaries. */
-  private deliver(run: ActiveRun): void {
-    if (run.input.closed || run.stopping) return;
+  /**
+   * Hands every queued message to the agent: called at turn boundaries. Yours go first, then any
+   * from other chats' agents. `startsTurn`: the agent is between turns, so one from another agent
+   * would start a turn, which the router allows only within its limits. Returns how many went in.
+   */
+  private deliver(run: ActiveRun, startsTurn = false): number {
+    if (run.input.closed || run.stopping) return 0;
+    let handed = 0;
     for (const message of run.queued.splice(0)) {
       run.input.push(message.uuid, forAgent(message.text, message.opts.voice, message.opts.cutOff), message.opts.images);
       this.emit(run, 'user_message_delivered', { eventId: message.eventId });
+      handed++;
     }
+    for (const message of this.inbox?.take(run.chatId, run.id, startsTurn && !handed) ?? []) {
+      this.emit(run, 'agent_message', { direction: 'in', id: message.id, peerChat: message.fromChat, peerAddress: message.from, body: message.body, replyTo: message.replyTo });
+      run.input.push(randomUUID(), forAgentMessage(message));
+      handed++;
+    }
+    // Its sends that failed meanwhile, told along with what it's being given.
+    const notice = handed ? this.inbox?.notices(run.chatId) : null;
+    if (notice) run.input.push(randomUUID(), notice);
+    return handed;
   }
 
   resolveApproval(runId: string, approvalId: string, decision: ApprovalDecision, message?: string, answers?: Answers): boolean {
@@ -956,11 +1056,22 @@ export class RunManager {
       abortController: active.abort,
       settingSources: ['user', 'project', 'local'], // loads CLAUDE.md and your Claude Code settings
       // What the project is, and for a repo without a CLAUDE.md, what Claude Code wouldn't otherwise load.
-      systemPrompt: { type: 'preset', preset: 'claude_code', append: `${SYSTEM_APPEND}\n\n${projectBrief(project)}` },
+      systemPrompt: {
+        type: 'preset',
+        preset: 'claude_code',
+        append: [SYSTEM_APPEND, this.inbox?.systemNote(active.chatId), projectBrief(project)].filter(Boolean).join('\n\n'),
+      },
       // The run's id lets `scripts/service.sh deploy` tell its own run from the others a restart waits on.
       // CONTROL_CENTRE_PLOTS: where it can save plots it shows in its reply (served by /api/files).
       // On the project's Claude Code login (accounts.ts).
-      env: { ...accountEnv(active.account), CLAUDE_AGENT_SDK_CLIENT_APP: 'control-centre/0.1', CONTROL_CENTRE_RUN_ID: active.id, CONTROL_CENTRE_PLOTS: plotsDir() },
+      // CONTROL_CENTRE_CHAT_ADDRESS: where other chats' agents send to reach this one (messaging.ts).
+      env: {
+        ...accountEnv(active.account),
+        CLAUDE_AGENT_SDK_CLIENT_APP: 'control-centre/0.1',
+        CONTROL_CENTRE_RUN_ID: active.id,
+        CONTROL_CENTRE_PLOTS: plotsDir(),
+        ...(this.inbox && { CONTROL_CENTRE_CHAT_ADDRESS: this.inbox.address(active.chatId) }),
+      },
       canUseTool: (toolName, input, { signal, suggestions }) =>
         this.requestApproval(active, toolName, input, signal, suggestions),
       // A finished tool call is a turn boundary: Claude Code waits for these hooks before its next
@@ -985,6 +1096,9 @@ export class RunManager {
     if (supportsAdaptiveThinking(run.model)) options.thinking = { type: 'adaptive', display: 'summarized' };
     if (run.resumed_from) options.resume = run.resumed_from;
     if (config.maxBudgetUsd !== undefined) options.maxBudgetUsd = config.maxBudgetUsd;
+    // Listing chats and messaging their agents: the control centre's own tools, allowed in every profile.
+    const messaging = this.inbox ? [`mcp__${MESSAGING_SERVER}__list_chats`, `mcp__${MESSAGING_SERVER}__send_message`] : [];
+    if (this.inbox) options.mcpServers = { [MESSAGING_SERVER]: this.inbox.tools({ chatId: active.chatId, runId: active.id }) };
 
     switch (run.profile) {
       case 'auto':
@@ -1009,6 +1123,7 @@ export class RunManager {
         delete options.canUseTool;
         break;
     }
+    options.allowedTools = [...(options.allowedTools ?? []), ...messaging];
     return options;
   }
 
@@ -1190,10 +1305,15 @@ export class RunManager {
         const errorText: string | null = isError
           ? (Array.isArray(m.errors) && m.errors.length ? m.errors.join('\n') : null) ?? resultText ?? m.subtype
           : null;
+        // Tokens across its models, counted as its cost is: for what agent-started turns use.
+        const usage = Object.values((m.modelUsage ?? {}) as Record<string, Record<string, number | undefined>>);
+        const tokens = usage.length
+          ? usage.reduce((n, u) => n + (u.inputTokens ?? 0) + (u.outputTokens ?? 0) + (u.cacheReadInputTokens ?? 0) + (u.cacheCreationInputTokens ?? 0), 0)
+          : null;
         db.prepare(
           `UPDATE runs SET session_id = COALESCE(?, session_id), result = ?, error = ?, cost_usd = ?,
-           duration_ms = ?, num_turns = ? WHERE id = ?`,
-        ).run(m.session_id ?? null, resultText, errorText, m.total_cost_usd ?? null, m.duration_ms ?? null, m.num_turns ?? null, run.id);
+           duration_ms = ?, num_turns = ?, tokens = COALESCE(?, tokens) WHERE id = ?`,
+        ).run(m.session_id ?? null, resultText, errorText, m.total_cost_usd ?? null, m.duration_ms ?? null, m.num_turns ?? null, tokens, run.id);
         // A reply to read, unless it's a stop cutting the agent off or it's about to carry on with what's queued.
         if (!active.stopping && !active.interrupted && !active.queued.length) {
           db.prepare('UPDATE runs SET replied_at = ? WHERE id = ?').run(Date.now(), run.id);
@@ -1228,8 +1348,9 @@ export class RunManager {
       active.idleSince = Date.now();
       return;
     }
+    // Yours first; else a message from another chat's agent may start the next turn; else rest.
     if (active.queued.length) this.deliver(active);
-    else this.rest(active, compacted);
+    else if (!this.deliver(active, true)) this.rest(active, compacted);
   }
 
   /** How full the context is now, as Claude Code counts it (or from the last response), stored for the chat. */
@@ -1295,11 +1416,18 @@ export class RunManager {
       voice: active.voice || undefined,
       images: active.images,
       compact: active.compactRun || undefined,
+      // Started by a message from another chat's agent: shown as that, not as yours.
+      agent: active.agentMessage && { id: active.agentMessage.id, from: active.agentMessage.from, fromChat: active.agentMessage.fromChat, replyTo: active.agentMessage.replyTo },
     });
     let finalStatus: RunStatus = 'done';
     try {
       if (active.compactRun) this.sendCompact(active, 'manual');
-      else active.input.push(randomUUID(), `${active.note ? `${active.note}\n\n` : ''}${forAgent(run.prompt, active.voice)}`, active.images);
+      else {
+        // Ahead of the words: its sends that failed since it last ran, and any note (a task).
+        const notice = this.inbox?.notices(active.chatId);
+        const said = active.agentMessage ? forAgentMessage(active.agentMessage) : forAgent(run.prompt, active.voice);
+        active.input.push(randomUUID(), [notice, active.note, said].filter(Boolean).join('\n\n'), active.images);
+      }
       active.query = this.startAgent(active.input, this.buildOptions(active, project, run));
       for await (const message of active.query) {
         this.handleMessage(active, run, message);
@@ -1334,6 +1462,14 @@ export class RunManager {
     }
     this.emit(active, 'end', {});
     active.listeners.clear();
+    const error = (db.prepare('SELECT error FROM runs WHERE id = ?').get(active.id) as { error: string | null } | undefined)?.error ?? null;
+    this.inbox?.runEnded({
+      chatId: active.chatId,
+      runId: active.id,
+      status: active.interrupted ? 'interrupted' : status,
+      error,
+      agentMessage: active.agentMessage?.id ?? null,
+    });
   }
 
   /**

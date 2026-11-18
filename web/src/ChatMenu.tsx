@@ -1,7 +1,8 @@
-import { Pencil, Trash2 } from 'lucide-react';
+import { AtSign, Pencil, Trash2 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { api, refreshAll } from './api';
+import { MessagingSettings } from './Messages';
 
 // Rename or delete a chat. One menu for the app, opened with openChatMenu() from a right click or
 // a long press on a chat in a list, or from the chat's own ⋯ button, and drawn over everything.
@@ -18,7 +19,7 @@ interface Open {
   /** Where to show it: the point clicked, or the button's corner. */
   x: number;
   y: number;
-  mode: 'menu' | 'rename' | 'delete';
+  mode: 'menu' | 'rename' | 'delete' | 'messages';
 }
 
 let open: Open | null = null;
@@ -152,7 +153,7 @@ function Menu({ open, onClose }: { open: Open; onClose: () => void }) {
         ref={ref}
         className={`chat-menu is-${mode}`}
         role={mode === 'menu' ? 'menu' : 'dialog'}
-        aria-label={mode === 'menu' ? 'Chat' : mode === 'rename' ? 'Rename chat' : 'Delete chat'}
+        aria-label={mode === 'menu' ? 'Chat' : mode === 'rename' ? 'Rename chat' : mode === 'messages' ? 'Messages from other chats' : 'Delete chat'}
         style={pos ? { left: pos.left, top: pos.top } : { visibility: 'hidden' }}
       >
         {mode === 'menu' && (
@@ -160,6 +161,9 @@ function Menu({ open, onClose }: { open: Open; onClose: () => void }) {
             <p className="chat-menu-title one-line">{chat.title}</p>
             <button type="button" role="menuitem" className="chat-menu-item" autoFocus onClick={() => openChatMenu(chat, open, 'rename')}>
               <Pencil size={17} /> Rename
+            </button>
+            <button type="button" role="menuitem" className="chat-menu-item" onClick={() => openChatMenu(chat, open, 'messages')}>
+              <AtSign size={17} /> Messages
             </button>
             <button type="button" role="menuitem" className="chat-menu-item danger" onClick={() => openChatMenu(chat, open, 'delete')}>
               <Trash2 size={17} /> Delete
@@ -192,6 +196,7 @@ function Menu({ open, onClose }: { open: Open; onClose: () => void }) {
             </div>
           </form>
         )}
+        {mode === 'messages' && <MessagingSettings chatId={chat.id} onDone={onClose} />}
         {mode === 'delete' && (
           <div>
             <p className="chat-menu-label">Delete this chat?</p>

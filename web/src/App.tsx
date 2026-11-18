@@ -12,6 +12,7 @@ import { ShellProvider, TopBar } from './shell';
 import type { Run } from './types';
 import { ChatMenuHost } from './ChatMenu';
 import { LightboxHost } from './Lightbox';
+import { MessagesPage, ThreadPage } from './Messages';
 import { Banners } from './Update';
 
 function useHashRoute(): string[] {
@@ -80,6 +81,8 @@ export function App() {
   else if (section === 'r' && id) page = <RunRedirect key={id} id={id} />;
   else if (section === 'add') page = <AddProject />;
   else if (section === 'tasks') page = <TasksPage key={id ?? 'all'} projectId={id ?? null} />;
+  else if (section === 'messages' && id && sub) page = <ThreadPage key={`${id}/${sub}`} a={id} b={sub} />;
+  else if (section === 'messages') page = <MessagesPage />;
   else if (section === 't' && id && sub) page = <TaskPage key={`${id}/${sub}`} projectId={id} taskRef={sub} />;
   else page = <Home />;
 

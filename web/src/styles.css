@@ -5005,3 +5005,378 @@ a.task-main:active {
     color: var(--text);
   }
 }
+
+/* --- Messages between chats' agents (Messages.tsx) ------------------------------------------
+   Full width with a cyan rule down the side, the other chat named on top: plainly not one of your
+   bubbles, which sit on the right in green. */
+
+.agent-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px 12px;
+  border-radius: 6px 16px 16px 6px;
+  background: color-mix(in srgb, var(--cyan) 6%, var(--surface));
+  border-left: 3px solid var(--cyan);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cyan) 16%, transparent);
+}
+
+.agent-msg.is-out {
+  background: var(--surface);
+  border-left-style: dashed;
+}
+
+.agent-msg-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  color: var(--cyan);
+  font: 500 12.5px/1.35 var(--mono);
+}
+
+.agent-msg-head svg {
+  flex: none;
+}
+
+.agent-msg-dir {
+  color: var(--text-3);
+}
+
+.agent-msg-peer {
+  min-width: 0;
+  color: var(--cyan);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+.agent-msg-peer.is-quiet {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.agent-msg-state {
+  margin-left: auto;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--text-2);
+  font: 500 11px/1.6 var(--mono);
+  white-space: nowrap;
+}
+
+.agent-msg-state.is-delivered {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.agent-msg-state.is-failed {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.agent-msg-body .md {
+  font-size: 15px;
+}
+
+.agent-msg-error {
+  color: var(--red);
+  font-size: 13.5px;
+}
+
+.agent-msg-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--text-3);
+  font: 500 11.5px/1.5 var(--mono);
+}
+
+.agent-msg-foot .agent-msg-state {
+  margin-left: 0;
+}
+
+.agent-msg-id {
+  margin-left: auto;
+}
+
+/* A turn another chat's agent started: says who, above its message. */
+.turn-badge {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-3);
+  font: 500 12px/1.4 var(--mono);
+}
+
+.turn-badge a {
+  color: var(--cyan);
+  text-decoration: none;
+}
+
+.chat-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* The chat's address under its title: opens where it's changed. */
+.address-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--text-2);
+  font: 500 12.5px var(--mono);
+  cursor: pointer;
+}
+
+.address-chip svg {
+  flex: none;
+  color: var(--cyan);
+}
+
+.address-cost {
+  flex: none;
+  color: var(--text-3);
+}
+
+.address-cost::before {
+  content: '·';
+  margin-right: 6px;
+}
+
+/* Two chats used up their turns, or messaging is paused: waiting for you. Not amber: that's for approvals. */
+.msg-paused {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--grad-soft);
+  box-shadow: inset 0 0 0 1px var(--grad-line);
+  font-size: 14.5px;
+  line-height: 1.4;
+}
+
+.msg-paused > svg {
+  flex: none;
+  color: var(--cyan);
+}
+
+.msg-paused > p,
+.msg-paused > span {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.msg-paused a {
+  color: var(--cyan);
+  font-family: var(--mono);
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
+.msg-paused .btn {
+  margin-left: auto;
+}
+
+/* A switch, on in green. */
+.switch {
+  position: relative;
+  flex: none;
+  width: 50px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.switch::after {
+  content: '';
+  position: absolute;
+  inset: -7px -2px;
+}
+
+.switch-knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--text-2);
+  transition: transform 0.15s, background 0.15s;
+}
+
+.switch.on {
+  background: var(--accent);
+}
+
+.switch.on .switch-knob {
+  transform: translateX(20px);
+  background: var(--on-accent);
+}
+
+.switch:disabled {
+  opacity: 0.6;
+}
+
+.chat-menu.is-messages {
+  width: min(360px, calc(100vw - 16px));
+  padding: 14px;
+}
+
+.mono-input {
+  font-family: var(--mono);
+}
+
+.msg-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  margin-top: 6px;
+  font-size: 14.5px;
+}
+
+.msg-switch-row > span {
+  flex: 1;
+}
+
+.msg-settings .chat-menu-actions a.btn {
+  text-decoration: none;
+}
+
+/* --- The conversations page ----------------------------------------------------------------- */
+
+.msg-switch-cell .cell-body {
+  padding-right: 4px;
+}
+
+.msg-chips {
+  margin: 4px 0 16px;
+}
+
+.msg-pair {
+  color: var(--text);
+  font: 500 14px/1.4 var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.msg-pair span {
+  color: var(--cyan);
+}
+
+.msg-last {
+  margin-top: 3px;
+  color: var(--text-2);
+  font-size: 14.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.msg-last-from {
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.msg-flag {
+  margin-top: 4px;
+  color: var(--cyan);
+  font: 600 12px var(--mono);
+}
+
+.msg-thread-head {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 8px 0 6px;
+}
+
+.msg-chat-link {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.msg-chat-link.is-gone {
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.msg-chat-address {
+  color: var(--cyan);
+  font: 600 13.5px/1.35 var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.msg-chat-title {
+  color: var(--text-3);
+  font-size: 13px;
+}
+
+.msg-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 14px;
+  padding-bottom: 40px;
+}
+
+/* In a conversation, each side keeps its own colour: cyan for one chat, green for the other. */
+.msg-list .agent-msg.is-b {
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.msg-list .agent-msg.is-b .agent-msg-head,
+.msg-list .agent-msg.is-b .agent-msg-head > .agent-msg-peer:not(.is-quiet) {
+  color: var(--accent);
+}
+
+@media (max-width: 599.98px) {
+  .msg-thread-head {
+    grid-template-columns: 1fr;
+  }
+
+  .agent-msg {
+    padding: 10px 12px 12px;
+  }
+}
+
+@media (hover: hover) {
+  .address-chip:hover,
+  .msg-chat-link:hover {
+    background: var(--surface-2);
+  }
+
+  .agent-msg-peer:hover,
+  .turn-badge a:hover {
+    text-decoration: underline;
+  }
+}
