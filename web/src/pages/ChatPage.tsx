@@ -13,6 +13,7 @@ import { ApprovalSheet, BlockView, buildTranscript, SentImages } from '../transc
 import type { Chat, ChatEvent, ContextReading, Project, Run, RunStatus, Task } from '../types';
 import { taskHref, taskLabel } from '../Tasks';
 import { isLive, PROFILE_LABEL, STATUS_LABEL, timeAgo } from '../util';
+import { useMachine } from '../machine';
 
 /** What the model is writing now, before it's stored: a summary of its thinking, or the text itself. */
 export interface Draft {
@@ -631,6 +632,7 @@ const NO_DRAFTS: ReadonlyMap<string, Draft> = new Map();
 
 /** A new chat, in a project, or about one of its tasks (the agent is told what the task says). */
 export function NewChatPage({ projectId, taskRef }: { projectId: string; taskRef?: string }) {
+  const machine = useMachine();
   const { data: project, error: projectError } = usePolled<Project>(`/projects/${projectId}`, 0);
   const { data: task, error: taskError } = usePolled<Task>(taskRef ? `/tasks/${projectId}/${taskRef}` : null, 0);
   const { projects } = useShell();
@@ -681,7 +683,7 @@ export function NewChatPage({ projectId, taskRef }: { projectId: string; taskRef
             )}
             <p className="muted">
               {project.general
-                ? 'Ask anything, or check on something on your Mac. The agent starts in your home folder.'
+                ? `Ask anything, or check on something on your ${machine}. The agent starts in your home folder.`
                 : 'The agent starts in this project’s folder and follows its CLAUDE.md.'}
             </p>
           </div>

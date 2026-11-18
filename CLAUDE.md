@@ -6,7 +6,7 @@ Personal web app that runs Claude Code agents (via `@anthropic-ai/claude-agent-s
 
 - Server: Node 22.13+, TypeScript (NodeNext ESM, `.js` import suffixes), Express 5, built-in `node:sqlite`. Source in `server/src`, built to `dist/server`.
 - Web: React 19 + Vite, no router or UI library (hash routes in `App.tsx`), lucide-react icons, marked + DOMPurify for agent markdown, fonts bundled via @fontsource (Bricolage Grotesque titles, Geist text, Geist Mono code). Source in `web/src`, built to `dist/web` and served by the server.
-- Service: macOS LaunchAgent managed by `scripts/service.sh`. `scripts/service.sh awake on` (needs the user's password once) adds a root LaunchDaemon that sets `pmset disablesleep` while on the charger and clears it on battery, so the Mac keeps serving with the lid closed.
+- Service: macOS LaunchAgent managed by `scripts/service.sh`; on Linux and in WSL on Windows, a systemd user service and updater timer instead (`PLATFORM`/`WSL` in the scripts; logs in `~/.local/state/control-centre/logs`). In WSL, `install` also puts `control-centre-wsl.vbs` in the Windows Startup folder, which holds a hidden `wsl.exe` session open so WSL doesn't shut the distro down, and `setup.sh` uses Windows' `tailscale.exe`. `docs/windows.md` is the setup guide, written for an agent on the PC to follow. Voice set up and the Mac sensors stay Mac-only; `server/src/machine.ts` names the computer in copy (Mac, PC, computer). `scripts/service.sh awake on` (needs the user's password once) adds a root LaunchDaemon that sets `pmset disablesleep` while on the charger and clears it on battery, so the Mac keeps serving with the lid closed.
 
 ## Commands
 

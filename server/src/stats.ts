@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { APP_ROOT, config } from './config.js';
+import { MACHINE } from './machine.js';
 
 const run = promisify(execFile);
 
@@ -19,6 +20,8 @@ const run = promisify(execFile);
 
 export interface MacStats {
   at: number;
+  /** What to call this computer: Mac, PC (WSL) or computer. */
+  machine: string;
   cpu: { percent: number; cores: number; load: number[] };
   memory: { used: number; total: number; pressure: 'normal' | 'warning' | 'critical' | null; compressed: number | null; swapUsed: number | null };
   disk: { used: number; total: number; free: number };
@@ -127,6 +130,18 @@ async function disk(): Promise<MacStats['disk']> {
   return { total, free, used: total - free };
 }
 
+// --- Linux: memory in use as it counts it, leaving out the cache it can take back -------------
+
+function linuxMemoryUsed(total: number): number | undefined {
+  if (process.platform !== 'linux') return undefined;
+  try {
+    const available = /^MemAvailable:\s+(\d+) kB/m.exec(readFileSync('/proc/meminfo', 'utf8'))?.[1];
+    return available ? total - Number(available) * 1024 : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // --- One reading, shared by everyone asking within a few seconds ----------------------------
 
 const FRESH_MS = 2500;
@@ -138,9 +153,10 @@ async function measure(): Promise<MacStats> {
   const total = os.totalmem();
   return {
     at: Date.now(),
+    machine: MACHINE,
     cpu: { percent, cores: os.cpus().length, load: os.loadavg().map((n) => Math.round(n * 100) / 100) },
     memory: {
-      used: sensors.memory?.used ?? total - os.freemem(),
+      used: sensors.memory?.used ?? linuxMemoryUsed(total) ?? total - os.freemem(),
       total,
       pressure: sensors.memory?.pressure ?? null,
       compressed: sensors.memory?.compressed ?? null,

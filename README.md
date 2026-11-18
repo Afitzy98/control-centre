@@ -15,7 +15,7 @@ You add folders as projects, open a chat in one, and an agent starts in that fol
 
 ## What you need
 
-- A Mac (macOS, Apple Silicon or Intel; voice calls need Apple Silicon).
+- A Mac (macOS, Apple Silicon or Intel; voice calls need Apple Silicon), or a Windows PC with WSL 2, or Linux with systemd (see [On Windows or Linux](#on-windows-or-linux)).
 - [Node.js](https://nodejs.org) 22.13 or newer (`brew install node`, or `nvm install 22`).
 - [Claude Code](https://code.claude.com), installed and logged in: `curl -fsSL https://claude.ai/install.sh | bash`, then run `claude` once and log in. Agents use that login. An Anthropic API key works instead (see [Signing in to Claude](#signing-in-to-claude)).
 - [Tailscale](https://tailscale.com/download) on the Mac and on your phone, signed in to the same account.
@@ -57,6 +57,14 @@ tailscale serve --bg --https=443 http://127.0.0.1:4600
 ```
 
 With the Mac App Store version of Tailscale, the CLI is `/Applications/Tailscale.app/Contents/MacOS/Tailscale`. Use `serve`, never `funnel`: Funnel publishes to the public internet.
+
+## On Windows or Linux
+
+On Windows the app runs inside WSL 2 (Ubuntu), as a systemd user service, with Windows' own Tailscale serving it to your phone. [docs/windows.md](docs/windows.md) walks through it step by step, written so that Claude Code on the PC can do the setup itself: give it that page and it asks you only for the sign-ins and the admin prompt. `scripts/setup.sh` and `scripts/service.sh` work the same there, and the service also installs a keep-alive in the Windows Startup folder so WSL keeps running after its window closes (`scripts/service.sh keepalive on|off`). `scripts/service.sh awake on` stops Windows sleeping while it's plugged in.
+
+On Linux, `scripts/setup.sh` installs a systemd user service and timer instead of the LaunchAgents (it needs systemd for your user: `sudo loginctl enable-linger $USER`).
+
+What's Mac-only: voice set up (`scripts/service.sh voice`, which needs Apple Silicon), so calls use the phone's speech recognition and Kokoro on the CPU, and the sensor half of the stats panel.
 
 ## Optional extras
 

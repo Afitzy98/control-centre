@@ -8,6 +8,7 @@ import { isAccount } from './accounts.js';
 import { config, expandHome } from './config.js';
 import { db } from './db.js';
 import { checkIconPath, findIcon } from './icons.js';
+import { MACHINE } from './machine.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -155,7 +156,7 @@ export const isGeneral = (project: Project) => project.path === homedir();
 
 export function ensureGeneralProject(): void {
   if (db.prepare('SELECT 1 FROM projects WHERE path = ?').get(homedir())) return;
-  createProject({ path: homedir(), name: 'General', description: 'Any chat, or checking things on this Mac.' });
+  createProject({ path: homedir(), name: 'General', description: `Any chat, or checking things on this ${MACHINE}.` });
 }
 
 export function deleteProject(id: string): void {

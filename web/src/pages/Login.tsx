@@ -26,7 +26,7 @@ export function Login({ tokenLogin, onLogin }: { tokenLogin: boolean; onLogin: (
         <form>
           <img src="/icon.svg" alt="" width={64} height={64} className="login-icon" />
           <h1>Control centre</h1>
-          <p className="muted">Open this through Tailscale, at your Mac's .ts.net address, while signed in to a login listed in TAILSCALE_USERS.</p>
+          <p className="muted">Open this through Tailscale, at your computer's .ts.net address, while signed in to a login listed in TAILSCALE_USERS.</p>
         </form>
       </div>
     );

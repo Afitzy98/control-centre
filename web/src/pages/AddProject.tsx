@@ -5,8 +5,10 @@ import { Empty, Group, Monogram, PageTitle, Skeleton } from '../components';
 import { Crumb, TopBar } from '../shell';
 import type { DiscoveredFolder, Meta, Project } from '../types';
 import { shortPath } from '../util';
+import { useMachine } from '../machine';
 
 export function AddProject() {
+  const machine = useMachine();
   const { data: folders, reload } = usePolled<DiscoveredFolder[]>('/discover', 0);
   const { data: meta } = usePolled<Meta>('/meta', 0);
   const [path, setPath] = useState('');
@@ -38,7 +40,7 @@ export function AddProject() {
     <div className="page">
       <TopBar back={{ href: '#/', label: 'Overview' }} />
       <Crumb href="#/" label="Overview" />
-      <PageTitle title="Add project" meta="Any folder on your Mac. Agents start inside it." />
+      <PageTitle title="Add project" meta={`Any folder on your ${machine}. Agents start inside it.`} />
 
       <form onSubmit={submit} className="inline-form">
         <input

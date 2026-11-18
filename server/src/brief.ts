@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { isGeneral, type Project } from './projects.js';
+import { MACHINE } from './machine.js';
 
 // What an agent is told about the project it works in, added to its system prompt. Claude Code
 // already loads CLAUDE.md, AGENTS.md and the git status; this names the project as the control
@@ -44,7 +45,7 @@ function topLevel(dir: string): string | null {
 
 export function projectBrief(project: Project): string {
   if (isGeneral(project)) {
-    return 'You are in the user\'s home folder, the control centre\'s "General" space for questions and for checking on this Mac, not a single code repo.';
+    return `You are in the user's home folder, the control centre's "General" space for questions and for checking on this ${MACHINE}, not a single code repo.`;
   }
   const lines = [`You are working in the project "${project.name}" at ${project.path}.`];
   if (project.description.trim()) lines.push(`The user describes it as: ${project.description.trim()}`);

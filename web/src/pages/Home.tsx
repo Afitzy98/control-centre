@@ -6,8 +6,10 @@ import { MacStatsCard } from '../MacStats';
 import { UsageMeters } from '../Usage';
 import { shortPath, timeAgo } from '../util';
 import { useTaskCounts } from '../Tasks';
+import { useMachine } from '../machine';
 
 export function Home() {
+  const machine = useMachine();
   const { projects, projectsError: error, live } = useShell();
   const taskCounts = useTaskCounts();
   const openTasks = Object.values(taskCounts ?? {}).reduce((n, c) => n + c, 0);
@@ -119,7 +121,7 @@ export function Home() {
             </>
           ) : (
             <Empty icon={<FolderOpen size={28} />} title="No projects yet">
-              <p>Add a folder on your Mac to chat with an agent about it.</p>
+              <p>Add a folder on your {machine} to chat with an agent about it.</p>
               <a href="#/add" className="btn btn-primary">
                 Add project
               </a>
@@ -134,6 +136,7 @@ export function Home() {
 }
 
 function ProjectRow({ project: p }: { project: Project }) {
+  const machine = useMachine();
   const chat = p.latestChat;
   const preview =
     p.status?.exists === false
@@ -141,7 +144,7 @@ function ProjectRow({ project: p }: { project: Project }) {
       : chat
         ? chat.title
         : p.general
-          ? 'Ask anything, or check on your Mac'
+          ? `Ask anything, or check on your ${machine}`
           : shortPath(p.path);
   return (
     <a href={`#/p/${p.id}`} className="cell">

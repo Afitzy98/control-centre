@@ -8,6 +8,8 @@ import { api } from './api';
 
 interface MacStats {
   at: number;
+  /** What to call this computer: Mac, PC or computer. */
+  machine?: string;
   cpu: { percent: number; cores: number; load: number[] };
   memory: { used: number; total: number; pressure: 'normal' | 'warning' | 'critical' | null; compressed: number | null; swapUsed: number | null };
   disk: { used: number; total: number; free: number };
@@ -136,7 +138,11 @@ function summary(s: MacStats): string {
   if (s.memory.pressure) parts.push(`memory pressure ${s.memory.pressure}`);
   if (s.memory.swapUsed) parts.push(`${gb(memGB(s.memory.swapUsed))} swap used`);
   parts.push(`up ${uptime(s.uptime)}`);
-  return `This Mac: ${parts.join('. ')}.`;
+  return `${label(s)}: ${parts.join('. ')}.`;
+}
+
+function label(s: MacStats): string {
+  return `This ${s.machine ?? 'Mac'}`;
 }
 
 function Bar({ percent }: { percent: number }) {
@@ -189,7 +195,7 @@ export function MacStatsSide() {
     sensors.push({ key: 'battery', label: 'On battery', icon: <BatteryFull size={13} aria-hidden />, value: `${s.battery.percent}%`, bad: s.battery.percent <= 15 });
   }
   return (
-    <section className={`mac-side ${folded ? 'folded' : ''}`} aria-label="This Mac" title={summary(s)}>
+    <section className={`mac-side ${folded ? 'folded' : ''}`} aria-label={label(s)} title={summary(s)}>
       <button type="button" className="mac-head" onClick={toggle} aria-expanded={!folded}>
         {folded ? (
           <span className="mac-brief">
@@ -198,7 +204,7 @@ export function MacStatsSide() {
           </span>
         ) : (
           <>
-            <span className="mac-label">This Mac</span>
+            <span className="mac-label">{label(s)}</span>
             <span className="mac-up">up {uptime(s.uptime)}</span>
           </>
         )}
@@ -241,9 +247,9 @@ export function MacStatsCard({ className = '' }: { className?: string }) {
   }
 
   return (
-    <section className={`mac-card ${className}`} aria-label="This Mac" title={summary(s)}>
+    <section className={`mac-card ${className}`} aria-label={label(s)} title={summary(s)}>
       <p className="mac-head">
-        <span className="mac-label">This Mac</span>
+        <span className="mac-label">{label(s)}</span>
         <span className="mac-up">up {uptime(s.uptime)}</span>
       </p>
       <Meters s={s} />

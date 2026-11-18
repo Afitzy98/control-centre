@@ -178,6 +178,8 @@ export interface Meta {
   accounts: { id: string; label: string }[];
   /** The running server's build. */
   build: string;
+  /** What to call the computer it runs on: Mac, PC or computer. */
+  machine: string;
   /** A deploy waiting to restart the server onto its build, once these runs finish. */
   update: { waitingFor: LiveRun[] } | null;
 }

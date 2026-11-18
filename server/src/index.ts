@@ -30,6 +30,7 @@ import { readStats } from './stats.js';
 import { readAllUsage } from './usage.js';
 import { ACCOUNTS } from './accounts.js';
 import { checkSwitch, currentSwitch, endSwitch, startSwitch } from './switch.js';
+import { MACHINE } from './machine.js';
 import { Messaging } from './messaging.js';
 import { chatTask, createTask, deleteTask, getTask, linkChat, listTasks, NotFound, openCounts, taskNote, updateTask, type TaskState } from './tasks.js';
 
@@ -68,6 +69,7 @@ app.get('/api/meta', (_req, res) => {
     // Claude Code logins a project can run on, the Mac's own ('') first.
     accounts: ACCOUNTS,
     build: build.id,
+    machine: MACHINE,
     // A deploy is built and waiting for these runs to finish before the server restarts onto it.
     update: existsSync(RESTART_FLAG) ? { waitingFor: runs.liveRuns() } : null,
   });
@@ -649,7 +651,7 @@ const server = app.listen(config.port, config.host, (err?: Error) => {
   console.log(`Control centre listening on http://${config.host}:${config.port} (build ${build.id})`);
 });
 
-// Exit and let launchd start the new build. Runs still going are interrupted: given a moment
+// Exit and let the service manager (launchd, or systemd on Linux) start the new build. Runs still going are interrupted: given a moment
 // for their agents to stop, they're marked so, and a reply carries each chat on.
 let restarting = false;
 function restart(reason: string): void {
@@ -658,7 +660,7 @@ function restart(reason: string): void {
   rmSync(RESTART_FLAG, { force: true });
   rmSync(RESTART_WAITING, { force: true });
   const interrupted = runs.interruptAll();
-  console.log(`${reason}, exiting so launchd starts the new build${interrupted ? ` (interrupted ${interrupted} runs)` : ''}`);
+  console.log(`${reason}, exiting so the service starts the new build${interrupted ? ` (interrupted ${interrupted} runs)` : ''}`);
   server.close();
   setTimeout(() => process.exit(0), interrupted ? 1500 : 0);
 }

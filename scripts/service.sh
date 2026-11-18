@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs the control centre as a macOS LaunchAgent: starts at login, restarts if it crashes.
+# Runs the control centre as a service that starts at login and restarts if it crashes: a
+# LaunchAgent on macOS, a systemd user service on Linux and in WSL on Windows.
 #
 #   scripts/service.sh install    build and (re)install the service
 #   scripts/service.sh uninstall  stop and remove it
@@ -12,21 +13,51 @@
 #   scripts/service.sh awake on|off|status
 #                                 keep the Mac awake with the lid closed while it's on the
 #                                 charger, so the control centre stays reachable (asks for
-#                                 your password once: changing sleep needs admin rights)
+#                                 your password once: changing sleep needs admin rights). In
+#                                 WSL: Windows doesn't sleep, or sleep on a closed lid, on mains
+#   scripts/service.sh keepalive on|off
+#                                 WSL only: keep WSL running after its terminal closes, and
+#                                 start it when you log in to Windows (install turns this on)
 #   scripts/service.sh voice      set up voice calls' speech on this Mac: Whisper (whisper.cpp
 #                                 and its turbo model) and Parakeet to hear you, Kokoro on the
-#                                 GPU (MLX) to speak
+#                                 GPU (MLX) to speak (Apple Silicon only)
 #   scripts/service.sh status     is it running, and does it answer
 #   scripts/service.sh logs       follow the logs
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+case "$(uname)" in
+  Darwin) PLATFORM=mac ;;
+  Linux) PLATFORM=linux ;;
+  *) PLATFORM=other ;;
+esac
+# WSL is Linux inside Windows: systemd runs the app, and Windows keeps WSL itself running.
+WSL=0
+[[ $PLATFORM == linux ]] && grep -qi microsoft /proc/version 2>/dev/null && WSL=1
+
+# macOS: launchd
 LABEL="com.$(id -un).control-centre"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 UPDATER_LABEL="$LABEL.updater"
 UPDATER_PLIST="$HOME/Library/LaunchAgents/$UPDATER_LABEL.plist"
-LOG_DIR="$HOME/Library/Logs/control-centre"
 DOMAIN="gui/$(id -u)"
+
+# Linux: systemd, as the user (no root needed)
+UNIT=control-centre
+UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+UPDATER_UNIT=control-centre-updater
+# Talk to the user's own systemd even from a shell that doesn't say where it listens: one
+# started by wsl.exe from Windows, or by WSLg, which points XDG_RUNTIME_DIR at its own folder.
+if [[ $PLATFORM == linux && -S "/run/user/$(id -u)/bus" ]]; then
+  export XDG_RUNTIME_DIR="/run/user/$(id -u)" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
+fi
+
+if [[ $PLATFORM == mac ]]; then
+  LOG_DIR="$HOME/Library/Logs/control-centre"
+else
+  LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/control-centre/logs"
+fi
 
 port() {
   local p
@@ -105,8 +136,29 @@ request_restart() {
   echo "It applies when they finish, or use Restart now in the app's update banner."
 }
 
+# Linux: systemd has to be running, and reachable as this user.
+check_systemd() {
+  if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then return 0; fi
+  echo "systemd isn't running for this user, and the service needs it."
+  if [[ -d /run/systemd/system ]]; then
+    echo "systemd runs, but not for $(id -un). Start it for them, at boot as well:"
+    echo "  sudo loginctl enable-linger $(id -un)"
+    ((WSL)) && echo "  (or from Windows, with no password: wsl -d ${WSL_DISTRO_NAME:-Ubuntu} -u root -- loginctl enable-linger $(id -un))"
+  elif ((WSL)); then
+    echo "Turn it on for this WSL distro, then restart WSL. From Windows (PowerShell):"
+    echo "  wsl -d ${WSL_DISTRO_NAME:-Ubuntu} -u root -- sh -c 'printf \"[boot]\\nsystemd=true\\n\" >> /etc/wsl.conf'"
+    echo "  wsl --terminate ${WSL_DISTRO_NAME:-Ubuntu}"
+    echo "then open it again and run this once more."
+  fi
+  exit 1
+}
+
 check_prereqs() {
-  [[ "$(uname)" == "Darwin" ]] || { echo "This script is for macOS (launchd)."; exit 1; }
+  case $PLATFORM in
+    mac) ;;
+    linux) check_systemd ;;
+    *) echo "This script runs on macOS, Linux, or WSL on Windows."; exit 1 ;;
+  esac
   command -v node >/dev/null || { echo "Node.js not found on PATH."; exit 1; }
   node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22||(a===22&&b>=13)?0:1)' \
     || { echo "Node 22.13 or newer is required (found $(node -v))."; exit 1; }
@@ -184,18 +236,155 @@ write_updater_plist() {
 EOF
 }
 
+# A value for a systemd unit file, quoted: systemd reads % as a specifier and $ as a variable.
+sd_quote() {
+  local v="$1"
+  v="${v//\\/\\\\}"
+  v="${v//\"/\\\"}"
+  v="${v//%/%%}"
+  v="${v//\$/\$\$}"
+  printf '"%s"' "$v"
+}
+
+# As the LaunchAgent does: PATH is captured from this shell so agents' Bash commands find git,
+# gh, node and the rest. KillMode=process restarts only the server, as launchd does, so a dev
+# server an agent started detached outlives a deploy (Claude Code exits on its own once the
+# server that started it has gone).
+write_unit() {
+  local node_bin
+  node_bin="$(command -v node)"
+  mkdir -p "$LOG_DIR" "$UNIT_DIR"
+  cat > "$UNIT_DIR/$UNIT.service" <<EOF
+[Unit]
+Description=Control centre
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=$APP_DIR
+ExecStart=$(sd_quote "$node_bin") --disable-warning=ExperimentalWarning $(sd_quote "$APP_DIR/dist/server/index.js")
+Environment=$(sd_quote "PATH=$PATH")
+Environment=$(sd_quote "HOME=$HOME")
+Restart=always
+RestartSec=5
+KillMode=process
+StandardOutput=append:$LOG_DIR/out.log
+StandardError=append:$LOG_DIR/err.log
+
+[Install]
+WantedBy=default.target
+EOF
+}
+
+# A timer that runs `update` every 5 minutes.
+write_updater_unit() {
+  mkdir -p "$LOG_DIR" "$UNIT_DIR"
+  cat > "$UNIT_DIR/$UPDATER_UNIT.service" <<EOF
+[Unit]
+Description=Control centre updater
+
+[Service]
+Type=oneshot
+WorkingDirectory=$APP_DIR
+ExecStart=/bin/bash $(sd_quote "$APP_DIR/scripts/service.sh") update
+Environment=$(sd_quote "PATH=$PATH")
+Environment=$(sd_quote "HOME=$HOME")
+StandardOutput=append:$LOG_DIR/updater.log
+StandardError=append:$LOG_DIR/updater.log
+EOF
+  cat > "$UNIT_DIR/$UPDATER_UNIT.timer" <<EOF
+[Unit]
+Description=Check for control centre releases every 5 minutes
+
+[Timer]
+OnActiveSec=1min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
+EOF
+}
+
 auto_update_on() {
-  launchctl bootout "$DOMAIN/$UPDATER_LABEL" 2>/dev/null || true
-  write_updater_plist
-  launchctl bootstrap "$DOMAIN" "$UPDATER_PLIST"
-  launchctl enable "$DOMAIN/$UPDATER_LABEL"
+  if [[ $PLATFORM == mac ]]; then
+    launchctl bootout "$DOMAIN/$UPDATER_LABEL" 2>/dev/null || true
+    write_updater_plist
+    launchctl bootstrap "$DOMAIN" "$UPDATER_PLIST"
+    launchctl enable "$DOMAIN/$UPDATER_LABEL"
+  else
+    write_updater_unit
+    systemctl --user daemon-reload
+    systemctl --user enable --now "$UPDATER_UNIT.timer" >/dev/null 2>&1
+  fi
   echo "Auto-update is on: new releases are deployed within 5 minutes. Log: $LOG_DIR/updater.log"
 }
 
 auto_update_off() {
-  launchctl bootout "$DOMAIN/$UPDATER_LABEL" 2>/dev/null || true
-  rm -f "$UPDATER_PLIST"
+  if [[ $PLATFORM == mac ]]; then
+    launchctl bootout "$DOMAIN/$UPDATER_LABEL" 2>/dev/null || true
+    rm -f "$UPDATER_PLIST"
+  else
+    systemctl --user disable --now "$UPDATER_UNIT.timer" >/dev/null 2>&1 || true
+    rm -f "${UNIT_DIR:?}/${UPDATER_UNIT:?}.service" "${UNIT_DIR:?}/${UPDATER_UNIT:?}.timer"
+    systemctl --user daemon-reload 2>/dev/null || true
+  fi
   echo "Auto-update is off."
+}
+
+auto_update_is_on() {
+  if [[ $PLATFORM == mac ]]; then
+    launchctl print "$DOMAIN/$UPDATER_LABEL" >/dev/null 2>&1
+  else
+    systemctl --user is-enabled --quiet "$UPDATER_UNIT.timer" 2>/dev/null
+  fi
+}
+
+# --- WSL: Windows has to keep WSL running ----------------------------------------------------
+# WSL shuts a distro down soon after its last terminal closes, services and all. A small script
+# in the Windows Startup folder holds a session open, hidden, from the moment you log in to
+# Windows, so the app (and the user's systemd, which starts it) keep going. No admin needed.
+
+# Runs a Windows command from a Windows folder, so cmd and PowerShell don't warn about the path.
+win() { (cd /mnt/c 2>/dev/null || cd /; "$@") 2>/dev/null | tr -d '\r'; }
+
+KEEPALIVE_NAME=control-centre-wsl.vbs
+# The process holding the session open, named so it's never mistaken for anything else.
+KEEPALIVE_PROC=control-centre-keepalive
+
+keepalive_file() {
+  local startup
+  startup="$(win powershell.exe -NoProfile -Command "[Environment]::GetFolderPath('Startup')")"
+  [[ -n "$startup" ]] || { echo "Couldn't reach Windows from WSL (is interop turned off?)." >&2; return 1; }
+  echo "$(wslpath -u "$startup")/$KEEPALIVE_NAME"
+}
+
+keepalive_on() {
+  ((WSL)) || { echo "keepalive is for WSL on Windows."; return 1; }
+  local file
+  file="$(keepalive_file)" || return 1
+  printf 'CreateObject("WScript.Shell").Run "wsl.exe -d %s --exec /bin/bash -c ""exec -a %s sleep infinity""", 0, False\r\n' \
+    "$WSL_DISTRO_NAME" "$KEEPALIVE_PROC" > "$file"
+  # And now, so closing this terminal doesn't stop it either.
+  pgrep -f "^$KEEPALIVE_PROC" >/dev/null || win wscript.exe "$(wslpath -w "$file")" || true
+  # Start the user's systemd at boot as well, not only once someone logs in (allowed for
+  # yourself on most distros; the keep-alive's own session starts it anyway).
+  loginctl enable-linger "$(id -un)" 2>/dev/null || true
+  echo "WSL keeps running in the background, and starts when you log in to Windows."
+}
+
+keepalive_off() {
+  ((WSL)) || { echo "keepalive is for WSL on Windows."; return 1; }
+  local file
+  file="$(keepalive_file)" || return 1
+  [[ "$(basename "$file")" == "$KEEPALIVE_NAME" ]] && rm -f "$file"
+  pkill -f "^$KEEPALIVE_PROC" 2>/dev/null || true
+  echo "Off: WSL stops a little while after its last terminal closes, and the app with it."
+}
+
+keepalive_status() {
+  local file
+  file="$(keepalive_file 2>/dev/null)" || return 0
+  if [[ -f "$file" ]]; then echo "WSL keep-alive: on"; else echo "WSL keep-alive: off (WSL stops when its terminals close)"; fi
 }
 
 # Lid closed, still a server: a small root LaunchDaemon turns system sleep off while the Mac is
@@ -262,10 +451,33 @@ awake_status() {
   pmset -g ps | head -1 | sed 's/^Now drawing from /Power: /'
 }
 
+# WSL: the Windows power plan decides. On mains power, never sleep and ignore a closed lid; on
+# battery, sleep as usual. `off` puts back Windows' defaults (sleep after 30 minutes, and on a
+# closed lid).
+win_awake() {
+  local lid sleep_min
+  if [[ "$1" == on ]]; then lid=0 sleep_min=0; else lid=1 sleep_min=30; fi
+  if win powercfg.exe /change standby-timeout-ac "$sleep_min" >/dev/null &&
+    win powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION "$lid" >/dev/null &&
+    win powercfg.exe /setactive SCHEME_CURRENT >/dev/null; then
+    if [[ "$1" == on ]]; then echo "On mains power this PC no longer sleeps, even with the lid closed."
+    else echo "Off: this PC sleeps after 30 minutes on mains power, and when you close the lid."; fi
+  else
+    echo "Windows didn't allow that change. Set it in Settings → System → Power instead:"
+    echo "never sleep when plugged in, and do nothing when the lid closes (Control Panel → Power Options)."
+    return 1
+  fi
+}
+
 # Voice calls hear you with Whisper and answer with Kokoro, both on the Mac's GPU. Without this,
 # calls still work, with the phone's speech recognition and Kokoro on the CPU.
 voice_setup() {
   local data model venv
+  if [[ $PLATFORM != mac || "$(uname -m)" != arm64 ]]; then
+    echo "Voice set up needs an Apple Silicon Mac (it runs the models on its GPU with MLX)."
+    echo "Calls still work here: the phone's speech recognition hears you and Kokoro speaks, on the CPU."
+    exit 1
+  fi
   data="$(data_dir)"
   model="$data/models/whisper/ggml-large-v3-turbo-q5_0.bin"
   venv="$data/voice-venv"
@@ -332,12 +544,35 @@ update() {
 }
 
 unload() {
-  launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+  if [[ $PLATFORM == mac ]]; then
+    launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+  else
+    systemctl --user disable --now "$UNIT.service" >/dev/null 2>&1 || true
+  fi
 }
 
+# Writes the service's definition and starts it, or restarts it onto a new build.
 load() {
-  launchctl bootstrap "$DOMAIN" "$PLIST"
-  launchctl enable "$DOMAIN/$LABEL"
+  if [[ $PLATFORM == mac ]]; then
+    write_plist
+    launchctl kickstart -k "$DOMAIN/$LABEL" 2>/dev/null || {
+      launchctl bootstrap "$DOMAIN" "$PLIST"
+      launchctl enable "$DOMAIN/$LABEL"
+    }
+  else
+    write_unit
+    systemctl --user daemon-reload
+    systemctl --user enable "$UNIT.service" >/dev/null 2>&1
+    systemctl --user restart "$UNIT.service"
+  fi
+}
+
+installed() {
+  if [[ $PLATFORM == mac ]]; then
+    launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1
+  else
+    [[ -f "$UNIT_DIR/$UNIT.service" ]]
+  fi
 }
 
 health() {
@@ -359,35 +594,45 @@ case "${1:-}" in
     check_prereqs
     build
     unload
-    write_plist
     load
     health
     auto_update_on
+    ts=tailscale machine=mac
+    [[ $PLATFORM == linux ]] && machine=computer
+    if ((WSL)); then
+      keepalive_on
+      ts=tailscale.exe machine=pc
+    fi
     cat <<EOF
 
 Next, make it reachable from your phone over Tailscale (tailnet only, HTTPS):
-  tailscale serve --bg --https=443 http://127.0.0.1:$(port)
-Then open the https://<this-mac>.<your-tailnet>.ts.net address it prints.
+  $ts serve --bg --https=443 http://127.0.0.1:$(port)
+Then open the https://<this-$machine>.<your-tailnet>.ts.net address it prints.
 EOF
     ;;
   uninstall)
     auto_update_off
     unload
-    rm -f "$PLIST"
-    echo "Removed $LABEL. Logs are kept in $LOG_DIR; your database in ~/.control-centre (or DATA_DIR)."
+    if [[ $PLATFORM == mac ]]; then
+      rm -f "$PLIST"
+    else
+      rm -f "${UNIT_DIR:?}/${UNIT:?}.service"
+      systemctl --user daemon-reload 2>/dev/null || true
+    fi
+    if ((WSL)); then keepalive_off; fi
+    echo "Removed the service. Logs are kept in $LOG_DIR; your database in ~/.control-centre (or DATA_DIR)."
     ;;
   restart)
     check_prereqs
     build
-    write_plist
-    launchctl kickstart -k "$DOMAIN/$LABEL" 2>/dev/null || load
+    load
     health
     ;;
   deploy)
     check_prereqs
     (cd "$APP_DIR" && npm install --no-fund --no-audit && npm run typecheck && npm run build)
     smoke_test || { echo "Deploy stopped: the running service was left as it is."; exit 1; }
-    if ! launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then
+    if ! installed; then
       echo "Build passed, but the service isn't installed. Run: scripts/service.sh install"
       exit 0
     fi
@@ -404,21 +649,46 @@ EOF
     esac
     ;;
   awake)
+    if ((WSL)); then
+      case "${2:-}" in
+        on | off) win_awake "$2" ;;
+        status | "") echo "Turn it on or off with: scripts/service.sh awake on|off (it changes Windows' power plan)" ;;
+        *) echo "Usage: scripts/service.sh awake on|off"; exit 1 ;;
+      esac
+    elif [[ $PLATFORM != mac ]]; then
+      echo "Keeping this computer awake is up to its own power settings."
+    else
+      case "${2:-}" in
+        on) awake_on ;;
+        off) awake_off ;;
+        status | "") awake_status ;;
+        *) echo "Usage: scripts/service.sh awake on|off|status"; exit 1 ;;
+      esac
+    fi
+    ;;
+  keepalive)
     case "${2:-}" in
-      on) awake_on ;;
-      off) awake_off ;;
-      status | "") awake_status ;;
-      *) echo "Usage: scripts/service.sh awake on|off|status"; exit 1 ;;
+      on) keepalive_on ;;
+      off) keepalive_off ;;
+      status | "") keepalive_status ;;
+      *) echo "Usage: scripts/service.sh keepalive on|off"; exit 1 ;;
     esac
     ;;
   voice)
     voice_setup
     ;;
   status)
-    launchctl print "$DOMAIN/$LABEL" 2>/dev/null | grep -E '^\s*(state|pid|last exit code)' || echo "Not installed."
+    if [[ $PLATFORM == mac ]]; then
+      launchctl print "$DOMAIN/$LABEL" 2>/dev/null | grep -E '^\s*(state|pid|last exit code)' || echo "Not installed."
+    elif installed; then
+      systemctl --user show "$UNIT.service" -p ActiveState -p MainPID -p ExecMainStatus 2>/dev/null | sed 's/^/  /'
+    else
+      echo "Not installed."
+    fi
     health || true
     echo "Release: $(cat "$(data_dir)/deployed-release" 2>/dev/null || echo "none deployed by auto-update")"
-    if launchctl print "$DOMAIN/$UPDATER_LABEL" >/dev/null 2>&1; then echo "Auto-update: on"; else echo "Auto-update: off"; fi
+    if auto_update_is_on; then echo "Auto-update: on"; else echo "Auto-update: off"; fi
+    if ((WSL)); then keepalive_status; fi
     ;;
   logs)
     mkdir -p "$LOG_DIR"
@@ -426,7 +696,7 @@ EOF
     tail -n 50 -f "$LOG_DIR/out.log" "$LOG_DIR/err.log"
     ;;
   *)
-    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
     exit 1
     ;;
 esac
