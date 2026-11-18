@@ -249,7 +249,7 @@ export class Messaging implements Inbox {
       if (typeof change.address !== 'string') throw new ValidationError('address must be a string');
       const address = change.address.trim().toLowerCase();
       if (!ADDRESS.test(address)) {
-        throw new ValidationError('An address is a project and a name, like sodax-mm/allocator: lowercase letters, digits, dots, hyphens and underscores');
+        throw new ValidationError('An address is a project and a name, like my-app/fix-login: lowercase letters, digits, dots, hyphens and underscores');
       }
       const taken = db.prepare('SELECT chat_id FROM chat_addresses WHERE address = ? AND chat_id <> ?').get(address, chatId);
       if (taken) throw new ValidationError(`Another chat is already ${address}`);
@@ -671,7 +671,7 @@ export class Messaging implements Inbox {
           'send_message',
           'Send a message to the agent in another control-centre chat, by its address (project/chat). Accepted at once: delivered if that chat is running, otherwise queued and a turn starts there to read it. Replies come back to you as <agent-message> input; reply to one with reply_to set to its id. Up to 20 KB.',
           {
-            to: z.string().describe('The chat\'s address, like sodax-mm/allocator'),
+            to: z.string().describe('The chat\'s address, like my-app/fix-login'),
             message: z.string().describe('What to say, as plain text or markdown'),
             reply_to: z.string().optional().describe('The id of the message this answers'),
           },

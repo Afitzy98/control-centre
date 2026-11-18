@@ -101,7 +101,7 @@ export interface Chat {
 /** A chat as messaging names it. */
 export interface ChatRef {
   chatId: string;
-  /** Like sodax-mm/allocator. */
+  /** Like my-app/fix-login. */
   address: string;
   title: string;
   project: string;
