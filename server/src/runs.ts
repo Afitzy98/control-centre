@@ -10,7 +10,7 @@ import { supportsAdaptiveThinking } from './models.js';
 import { projectBrief } from './brief.js';
 import { imageBlock, plotsDir } from './uploads.js';
 import { recordRateLimit } from './usage.js';
-import { accountEnv } from './accounts.js';
+import { ACCOUNTS, accountEnv } from './accounts.js';
 import { effectiveAccount, type AccountSwitch } from './switch.js';
 
 export type RunStatus = 'running' | 'waiting' | 'done' | 'error' | 'stopped' | 'interrupted';
@@ -259,6 +259,8 @@ interface ActiveRun {
   background: { id: string; description: string; type: string }[];
   /** Its turn is over but that work is still going: kept open, so you can keep talking to it meanwhile. */
   heldForBackground?: boolean;
+  /** Ended to carry its chat onto the account borrowed for it since it started: it finishes as done, not stopped. */
+  movedAccount?: boolean;
   /** Where Claude Code writes each background command's output (by task id), its latest lines, and the timer following them. */
   outputs: Map<string, string>;
   tails: Map<string, string>;
@@ -980,6 +982,10 @@ export class RunManager {
    */
   private deliver(run: ActiveRun, startsTurn = false): number {
     if (run.input.closed || run.stopping) return 0;
+    if (this.standingIn(run)) {
+      if (run.queued.length) this.moveAccount(run);
+      return 0;
+    }
     let handed = 0;
     for (const message of run.queued.splice(0)) {
       run.input.push(message.uuid, forAgent(message.text, message.opts.voice, message.opts.cutOff), message.opts.images);
@@ -995,6 +1001,23 @@ export class RunManager {
     const notice = handed ? this.inbox?.notices(run.chatId) : null;
     if (notice) run.input.push(randomUUID(), notice);
     return handed;
+  }
+
+  /**
+   * The run is on its project's own account, which has since borrowed another (switch.ts): its
+   * Claude Code process keeps the login it started with, so anything sent into it would hit the
+   * limit the switch was made for.
+   */
+  private standingIn(run: ActiveRun): boolean {
+    return run.account === run.project.account && effectiveAccount(run.project.account) !== run.account;
+  }
+
+  /** Ends the run, so what's queued starts the chat's next run, on the borrowed account. Background work it holds ends with it. */
+  private moveAccount(run: ActiveRun): void {
+    const label = (id: string) => ACCOUNTS.find((a) => a.id === id)?.label ?? id;
+    this.emit(run, 'account_moved', { from: label(run.account), to: label(effectiveAccount(run.project.account)), background: run.background.length });
+    run.movedAccount = true;
+    void this.stop(run.id);
   }
 
   resolveApproval(runId: string, approvalId: string, decision: ApprovalDecision, message?: string, answers?: Answers): boolean {
@@ -1131,7 +1154,8 @@ export class RunManager {
     return {
       hooks: [
         async () => {
-          this.deliver(active);
+          // On an account that's out of usage now: what's queued waits for the turn to end, then moves.
+          if (!this.standingIn(active)) this.deliver(active);
           // Let the SDK write the messages before this hook's answer, so they arrive first.
           await new Promise((resolve) => setImmediate(resolve));
           return {};
@@ -1452,6 +1476,7 @@ export class RunManager {
   private finish(active: ActiveRun, status: RunStatus): void {
     if (active.finished) return;
     active.finished = true;
+    if (active.movedAccount && status === 'stopped') status = 'done';
     clearInterval(active.tailTimer);
     active.input.close();
     this.active.delete(active.id);

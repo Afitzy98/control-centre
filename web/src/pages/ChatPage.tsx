@@ -408,6 +408,8 @@ export function ChatPage({ id }: { id: string }) {
           const status = statusOf(run.events, info);
           const live = run === last && active;
           const cutOff = !live && (status === 'stopped' || status === 'interrupted');
+          // Ended to carry the chat onto the account its project is borrowing (server/src/switch.ts).
+          const moved = run.events.find((e) => e.type === 'account_moved')?.data as { from: string; to: string; background?: number } | undefined;
           return (
             <section className="turn" key={run.runId}>
               {(i > 0 || earlier > 0) && promptData && !promptData.resumedFrom && <p className="turn-note">New session. The agent has none of the chat above.</p>}
@@ -426,6 +428,12 @@ export function ChatPage({ id }: { id: string }) {
               {run.blocks.map((block) => (
                 <BlockView key={block.key} block={block} base={base} live={live} chatId={id} onRephrase={flagged && run === last ? rephrase : undefined} />
               ))}
+              {moved && (
+                <p className="turn-note">
+                  Your message went to a new run on {moved.to}, which {moved.from} projects are borrowing.
+                  {moved.background ? ' The background work here was stopped.' : ''}
+                </p>
+              )}
               {cutOff && <p className="turn-note">{status === 'interrupted' ? 'Interrupted by a restart. Reply to carry on.' : STATUS_LABEL[status!]}</p>}
             </section>
           );
