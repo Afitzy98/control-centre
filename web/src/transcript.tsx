@@ -1,7 +1,7 @@
-import { Check, ChevronRight, CircleCheck, FoldVertical, PenLine, Plus, X } from 'lucide-react';
+import { Check, ChevronRight, CircleCheck, FileText, FoldVertical, PenLine, Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import { api } from './api';
-import { uploadUrl } from './attachments';
+import { fileName, onlyAttachments, uploadUrl } from './attachments';
 import { Markdown, Spinner } from './components';
 import { openLightbox } from './Lightbox';
 import { AgentBubble, SEND_TOOL, type AgentNote } from './Messages';
@@ -297,8 +297,31 @@ function CompactLine({ compact, live }: { compact: Compaction; live: boolean }) 
  * A message sent mid-run, where it was sent. Queued ones can be cancelled until the agent's next
  * turn boundary; one that moved to the next run shows there as that run's prompt instead.
  */
-/** Images you sent, on the right above the words; tap one to see it full size and zoom. */
-export function SentImages({ ids }: { ids: string[] }) {
+/**
+ * What you attached, on the right above the words: files as chips that download on a tap, then
+ * images, each opening full size to zoom.
+ */
+export function SentAttachments({ ids }: { ids: string[] }) {
+  const files = ids.filter((id) => fileName(id) !== null);
+  const images = ids.filter((id) => fileName(id) === null);
+  return (
+    <>
+      {files.length > 0 && (
+        <div className="sent-files">
+          {files.map((id) => (
+            <a key={id} href={uploadUrl(id)} download={fileName(id)!} className="sent-file" title={`Download ${fileName(id)}`}>
+              <FileText size={16} strokeWidth={2.2} aria-hidden />
+              <span>{fileName(id)}</span>
+            </a>
+          ))}
+        </div>
+      )}
+      {images.length > 0 && <SentImages ids={images} />}
+    </>
+  );
+}
+
+function SentImages({ ids }: { ids: string[] }) {
   return (
     <div className="sent-images">
       {ids.map((id) => (
@@ -349,8 +372,8 @@ function SentMessage({ message, live, chatId }: { message: UserMessage; live: bo
 
   return (
     <div className={`sent ${queued ? 'queued' : ''} ${lost ? 'lost' : ''}`}>
-      {message.images?.length ? <SentImages ids={message.images} /> : null}
-      {!(message.images?.length && message.text === 'Image') && <p className="bubble">{message.text}</p>}
+      {message.images?.length ? <SentAttachments ids={message.images} /> : null}
+      {!(message.images?.length && onlyAttachments(message.text, message.images)) && <p className="bubble">{message.text}</p>}
       {(queued || lost) && (
         <p className="sent-note">
           {queued ? (

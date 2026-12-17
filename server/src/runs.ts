@@ -8,7 +8,7 @@ import { db } from './db.js';
 import { ValidationError, type Profile, type Project } from './projects.js';
 import { supportsAdaptiveThinking } from './models.js';
 import { projectBrief } from './brief.js';
-import { imageBlock, plotsDir } from './uploads.js';
+import { attachmentsOnly, filesDir, filesNote, imageBlock, plotsDir } from './uploads.js';
 import { recordRateLimit } from './usage.js';
 import { ACCOUNTS, accountEnv } from './accounts.js';
 import { effectiveAccount, type AccountSwitch } from './switch.js';
@@ -199,8 +199,10 @@ class InputStream implements AsyncIterable<SDKUserMessage> {
   closed = false;
 
   push(uuid: string, text: string, images?: string[]): void {
-    // Attached images go first, as Claude reads them best, then the words.
+    // Attached images go first, as Claude reads them best, then where any files are, then the words.
     const blocks = (images ?? []).map(imageBlock).filter((b) => b !== null);
+    const files = filesNote(images);
+    if (files) text = `${files}\n\n${text}`;
     const content = blocks.length ? [...blocks, { type: 'text' as const, text }] : text;
     this.ready.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, uuid: uuid as SDKUserMessage['uuid'] });
     this.wake?.();
@@ -768,8 +770,8 @@ export class RunManager {
     } = {},
   ): Run {
     if (!prompt.trim() && !opts.images?.length) throw new ValidationError('Prompt is empty');
-    // An image on its own still needs words, for the chat's title and for the agent.
-    if (!prompt.trim()) prompt = 'Image';
+    // An attachment on its own still needs words, for the chat's title and for the agent.
+    if (!prompt.trim()) prompt = attachmentsOnly(opts.images!);
 
     let resumeFrom: string | null = null;
     let last: Run | undefined;
@@ -849,7 +851,7 @@ export class RunManager {
    * boundary, as in Claude Code. With none, or if the run ends first, it starts the next run.
    */
   postMessage(project: Project, chatId: string, text: string, opts: MessageOptions = {}): { run?: Run; eventId?: number } {
-    const trimmed = text.trim() || (opts.images?.length ? 'Image' : '');
+    const trimmed = text.trim() || (opts.images?.length ? attachmentsOnly(opts.images) : '');
     if (!trimmed) throw new ValidationError('Message is empty');
     const active = [...this.active.values()].find((r) => r.chatId === chatId);
     if (!active) return { run: this.start(project, trimmed, { chatId, ...opts }) };
@@ -1074,8 +1076,11 @@ export class RunManager {
 
   private buildOptions(active: ActiveRun, project: Project, run: Run): Options {
     mkdirSync(plotsDir(), { recursive: true });
+    mkdirSync(filesDir(), { recursive: true });
     const options: Options = {
       cwd: project.path,
+      // Files attached to messages are kept outside the project: it may read them there.
+      additionalDirectories: [filesDir()],
       abortController: active.abort,
       settingSources: ['user', 'project', 'local'], // loads CLAUDE.md and your Claude Code settings
       // What the project is, and for a repo without a CLAUDE.md, what Claude Code wouldn't otherwise load.

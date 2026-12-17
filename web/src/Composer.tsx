@@ -1,4 +1,4 @@
-import { ArrowUp, AudioLines, ImagePlus, Mic, ShieldCheck, Square, X, Zap } from 'lucide-react';
+import { ArrowUp, AudioLines, FileText, Mic, Paperclip, ShieldCheck, Square, X, Zap } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -13,7 +13,7 @@ import {
   type SetStateAction,
 } from 'react';
 import { api } from './api';
-import { useAttachments } from './attachments';
+import { sizeText, useAttachments } from './attachments';
 import { SelectPill, Spinner, syncAnimations } from './components';
 import type { Effort } from './models';
 import { openLightbox } from './Lightbox';
@@ -399,9 +399,9 @@ export function Composer({
     if (problem) setError(problem);
   }
 
-  // A pasted screenshot or copied image attaches; pasted text goes in as usual.
+  // A pasted screenshot or copied file attaches; pasted text goes in as usual.
   function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
-    const files = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));
+    const files = [...e.clipboardData.files];
     if (!files.length) return;
     e.preventDefault();
     attach(files);
@@ -449,23 +449,31 @@ export function Composer({
       {attachments.items.length > 0 && (
         <div className="attachments">
           {attachments.items.map((a) => (
-            <div key={a.key} className={`attachment ${a.error ? 'failed' : ''}`} title={a.error}>
-              <button
-                type="button"
-                className="attachment-open"
-                onClick={() => openLightbox({ kind: 'image', src: a.url, alt: 'Attached image' })}
-                aria-label="Show this image full size"
-                title="Show full size"
-              >
-                <img src={a.url} alt="" />
-              </button>
+            <div key={a.key} className={`attachment ${a.file ? 'is-file' : ''} ${a.error ? 'failed' : ''}`} title={a.error ?? a.file?.name}>
+              {a.file ? (
+                <span className="attachment-file">
+                  <FileText size={18} strokeWidth={2.2} aria-hidden />
+                  <span className="attachment-name">{a.file.name}</span>
+                  <span className="attachment-size">{sizeText(a.file.size)}</span>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="attachment-open"
+                  onClick={() => openLightbox({ kind: 'image', src: a.url!, alt: 'Attached image' })}
+                  aria-label="Show this image full size"
+                  title="Show full size"
+                >
+                  <img src={a.url} alt="" />
+                </button>
+              )}
               {!a.id && !a.error && (
                 <span className="attachment-busy">
                   <Spinner size={18} label="Uploading" />
                 </span>
               )}
               {a.error && <span className="attachment-error">Didn’t upload</span>}
-              <button type="button" className="attachment-remove" onClick={() => attachments.remove(a.key)} aria-label="Remove image">
+              <button type="button" className="attachment-remove" onClick={() => attachments.remove(a.key)} aria-label={a.file ? `Remove ${a.file.name}` : 'Remove image'}>
                 <X size={14} strokeWidth={2.6} />
               </button>
             </div>
@@ -473,13 +481,12 @@ export function Composer({
         </div>
       )}
       <div className={`composer-field ${working ? 'is-working' : ''}`}>
-        <button type="button" className="mic attach" onClick={() => fileRef.current?.click()} aria-label="Attach an image" title="Attach an image">
-          <ImagePlus size={20} strokeWidth={2.2} />
+        <button type="button" className="mic attach" onClick={() => fileRef.current?.click()} aria-label="Attach images or files" title="Attach images or files">
+          <Paperclip size={20} strokeWidth={2.2} />
         </button>
         <input
           ref={fileRef}
           type="file"
-          accept="image/*"
           multiple
           hidden
           onChange={(e) => {

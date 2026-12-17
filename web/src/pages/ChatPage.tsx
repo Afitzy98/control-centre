@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, refreshAll, usePolled } from '../api';
+import { onlyAttachments } from '../attachments';
 import { ChevronRight, Ellipsis, ListChecks } from 'lucide-react';
 import { Dots, Markdown, ProjectIcon, SelectPill, Skeleton, Spinner } from '../components';
 import { CallBar, carryCall, takeCall } from '../Call';
@@ -9,7 +10,7 @@ import { ContextPill } from '../Context';
 import { AddressChip, AgentBubble, AgentStatus, agentStatuses, PausedBanner } from '../Messages';
 import { modelName, useModels } from '../models';
 import { Crumb, TopBar, useShell } from '../shell';
-import { ApprovalSheet, BlockView, buildTranscript, SentImages } from '../transcript';
+import { ApprovalSheet, BlockView, buildTranscript, SentAttachments } from '../transcript';
 import type { Chat, ChatEvent, ContextReading, Project, Run, RunStatus, Task } from '../types';
 import { taskHref, taskLabel } from '../Tasks';
 import { isLive, PROFILE_LABEL, STATUS_LABEL, timeAgo } from '../util';
@@ -423,8 +424,8 @@ export function ChatPage({ id }: { id: string }) {
                   note={{ id: agent.id, direction: 'in', peerChat: agent.fromChat, peerAddress: agent.from, body: prompt, replyTo: agent.replyTo, at: run.events[0]?.at ?? 0 }}
                 />
               ) : null}
-              {images?.length ? <SentImages ids={images} /> : null}
-              {prompt && !agent && !(images?.length && prompt === 'Image') && <p className="bubble">{prompt}</p>}
+              {images?.length ? <SentAttachments ids={images} /> : null}
+              {prompt && !agent && !(images?.length && onlyAttachments(prompt, images)) && <p className="bubble">{prompt}</p>}
               {run.blocks.map((block) => (
                 <BlockView key={block.key} block={block} base={base} live={live} chatId={id} onRephrase={flagged && run === last ? rephrase : undefined} />
               ))}

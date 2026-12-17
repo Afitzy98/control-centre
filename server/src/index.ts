@@ -25,7 +25,7 @@ import { CHAT_FIRST_RUNS, CHAT_PAGE_RUNS, RunManager, type ApprovalDecision, typ
 import { engineAvailable, engineVoices, offerCall, touchEngine, warmEngine } from './callengine.js';
 import { sttAvailable, transcribe, warmStt } from './stt.js';
 import { synthesize, voiceEngine, voiceReady, VOICES, warm } from './tts.js';
-import { checkImages, IMAGE_TYPES, localImage, saveUpload, uploadFile } from './uploads.js';
+import { attachedFile, checkImages, IMAGE_TYPES, localImage, MAX_FILE_MB, saveFile, saveUpload, uploadFile } from './uploads.js';
 import { readStats } from './stats.js';
 import { readAllUsage } from './usage.js';
 import { ACCOUNTS } from './accounts.js';
@@ -500,16 +500,35 @@ app.get('/api/chats/:id/events', (req, res) => {
   });
 });
 
-// --- Images attached to messages ----------------------------------------------------
+// --- Images and files attached to messages ---------------------------------------------
 
-app.post('/api/uploads', express.raw({ type: Object.keys(IMAGE_TYPES), limit: '20mb' }), (req, res) => {
+// An image (PNG, JPEG, GIF, WebP, shrunk by the phone) as its type; any other file with its name in X-File-Name.
+app.post('/api/uploads', express.raw({ type: () => true, limit: `${MAX_FILE_MB}mb` }), (req, res) => {
   const type = String(req.headers['content-type'] ?? '').split(';')[0].trim();
-  if (!Buffer.isBuffer(req.body)) throw new ValidationError('Only PNG, JPEG, GIF and WebP images can be attached');
+  if (!Buffer.isBuffer(req.body)) throw new ValidationError('Nothing was uploaded');
+  const name = req.headers['x-file-name'];
+  if (typeof name === 'string') {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(name);
+    } catch {
+      throw new ValidationError('The file name can’t be read');
+    }
+    return void res.status(201).json({ id: saveFile(req.body, decoded) });
+  }
+  if (!IMAGE_TYPES[type]) throw new ValidationError('Only PNG, JPEG, GIF and WebP images can be attached as images');
   res.status(201).json({ id: saveUpload(req.body, type) });
 });
 
-// Images only, sandboxed, and never anything that runs.
+// Images are shown, sandboxed; any other file is only ever downloaded, never shown or run.
 app.get('/api/uploads/:id', (req, res) => {
+  const attached = attachedFile(req.params.id);
+  if (attached) {
+    return void res.download(attached.file, attached.name, {
+      dotfiles: 'allow',
+      headers: { 'Content-Type': 'application/octet-stream', 'Content-Security-Policy': 'sandbox', 'X-Content-Type-Options': 'nosniff' },
+    });
+  }
   const upload = uploadFile(req.params.id);
   if (!upload) return void res.status(404).json({ error: 'Image not found' });
   // DATA_DIR is usually a dot folder (~/.control-centre), which sendFile refuses unless told to.
