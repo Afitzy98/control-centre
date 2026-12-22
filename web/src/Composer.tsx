@@ -1,4 +1,4 @@
-import { ArrowUp, AudioLines, FileText, Mic, Paperclip, ShieldCheck, Square, X, Zap } from 'lucide-react';
+import { ArrowUp, AudioLines, Camera, FileText, Mic, Paperclip, ShieldCheck, Square, X, Zap } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -318,6 +318,7 @@ export function Composer({
   const dictation = useDictation(prompt, setPrompt);
   const attachments = useAttachments();
   const fileRef = useRef<HTMLInputElement>(null);
+  const cameraRef = useRef<HTMLInputElement>(null);
   // Not while dictated words are still on their way back: they'd miss the message.
   const canSend = (!!prompt.trim() || attachments.ids.length > 0) && !attachments.uploading && !dictation.transcribing;
   const micRef = useRef<HTMLButtonElement>(null);
@@ -494,6 +495,25 @@ export function Composer({
             e.target.value = '';
           }}
         />
+        {/* On a phone, open the camera straight away: the photo attaches without a trip to the gallery. */}
+        {!keyboard && (
+          <>
+            <button type="button" className="mic attach" onClick={() => cameraRef.current?.click()} aria-label="Take a photo" title="Take a photo">
+              <Camera size={20} strokeWidth={2.2} />
+            </button>
+            <input
+              ref={cameraRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              hidden
+              onChange={(e) => {
+                if (e.target.files) attach(e.target.files);
+                e.target.value = '';
+              }}
+            />
+          </>
+        )}
         <textarea
           onPaste={onPaste}
           ref={ref}
