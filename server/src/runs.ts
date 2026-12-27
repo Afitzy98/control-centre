@@ -914,15 +914,26 @@ export class RunManager {
 
   /**
    * Nothing is queued after a turn. A call keeps the run open, so the next thing said starts at
-   * once; so does background work, so you can talk to the agent while it runs (Claude Code wakes
-   * the agent itself when the work finishes). Otherwise the run wraps up.
+   * once. Otherwise a long conversation (or one you asked to compact) compacts now, even if
+   * background work keeps the run open: a dev server can run for days, and the run would never
+   * wrap up to compact. Then background work keeps the run open, so you can talk to the agent
+   * while it runs (Claude Code wakes the agent itself when the work finishes), or the run wraps up.
+   * `compacted`: the turn that just ended was a compaction, so it's done.
    */
   private rest(run: ActiveRun, compacted: boolean): void {
     if (this.callOn(run.chatId)) run.heldForCall = true;
+    else if (this.compactDue(run, compacted)) this.sendCompact(run, run.compactWhenDone ? 'manual' : 'auto');
     else if (run.background.length) {
       run.heldForBackground = true;
       run.idleSince = Date.now();
-    } else this.wrapUp(run, compacted);
+    } else this.wrapUp(run);
+  }
+
+  /** Whether to compact before resting: you asked, or the context is past AUTO_COMPACT_PERCENT. */
+  private compactDue(run: ActiveRun, compacted: boolean): boolean {
+    if (compacted || run.stopping) return false;
+    const limit = config.autoCompactPercent;
+    return Boolean(run.compactWhenDone) || (limit > 0 && (run.context?.percent ?? 0) >= limit);
   }
 
   /** Background work went quiet while the run was held for it: normally the agent wakes; if not, wrap up. */
@@ -934,16 +945,8 @@ export class RunManager {
     }, 30_000).unref();
   }
 
-  /**
-   * The run has nothing more to do: compact first if it's long (or you asked), then close its
-   * input so it finishes. `compacted`: the turn that just ended was a compaction, so it's done.
-   */
-  private wrapUp(run: ActiveRun, compacted: boolean): void {
-    const limit = config.autoCompactPercent;
-    const long = limit > 0 && (run.context?.percent ?? 0) >= limit;
-    if (!compacted && !run.stopping && (run.compactWhenDone || long)) {
-      return this.sendCompact(run, run.compactWhenDone ? 'manual' : 'auto');
-    }
+  /** The run has nothing more to do: close its input so it finishes. */
+  private wrapUp(run: ActiveRun): void {
     run.input.close();
     run.idleSince = Date.now();
   }

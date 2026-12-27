@@ -314,6 +314,17 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
     const hours = (h: number) => Math.round(Date.now() / 1000 + h * 3600);
     let prompt = await nextPrompt();
     let turn = 0;
+    // /compact, between turns or while background work runs.
+    async function* compact(): AsyncGenerator<SDKMessage> {
+      const pre = contextUsed.get(sessionId) ?? 20_000;
+      yield msg({ type: 'system', subtype: 'status', status: 'compacting', session_id: sessionId });
+      await sleep(stepMs * 3);
+      if (interrupted) return;
+      const post = 38_000;
+      contextUsed.set(sessionId, post);
+      yield msg({ type: 'system', subtype: 'compact_boundary', session_id: sessionId, compact_metadata: { trigger: 'manual', pre_tokens: pre, post_tokens: post } });
+      yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: '', total_cost_usd: 0.0412 * turn + 0.01, duration_ms: Date.now() - started, num_turns: 6 * turn });
+    }
     while (prompt !== null && !interrupted) {
       turn++;
       yield msg({ type: 'system', subtype: 'init', session_id: sessionId, model: options.model ?? 'claude-opus-5-5[1m]', cwd, permissionMode: options.permissionMode, tools: ['Read', 'Bash'] });
@@ -330,14 +341,8 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
         throw new Error('Claude Code process exited with code 1');
       }
       if (prompt.trim() === '/compact') {
-        const pre = contextUsed.get(sessionId) ?? 20_000;
-        yield msg({ type: 'system', subtype: 'status', status: 'compacting', session_id: sessionId });
-        await sleep(stepMs * 3);
+        yield* compact();
         if (interrupted) return;
-        const post = 38_000;
-        contextUsed.set(sessionId, post);
-        yield msg({ type: 'system', subtype: 'compact_boundary', session_id: sessionId, compact_metadata: { trigger: 'manual', pre_tokens: pre, post_tokens: post } });
-        yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: '', total_cost_usd: 0.0412 * turn + 0.01, duration_ms: Date.now() - started, num_turns: 6 * turn });
         prompt = await nextPrompt();
         continue;
       }
@@ -403,6 +408,10 @@ export const fakeAgent: StartAgent = (input: AsyncIterable<SDKUserMessage>, opti
           });
           const said = inbox.shift();
           if (said === undefined || interrupted) continue;
+          if (said.trim() === '/compact') {
+            yield* compact();
+            continue;
+          }
           const reply = `The import is still running in the background. About “${said.slice(0, 60)}”: noted, I'll fold that in.`;
           yield* say(reply);
           yield msg({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: reply, total_cost_usd: 0.0412 * turn, duration_ms: Date.now() - started, num_turns: 6 * turn });
