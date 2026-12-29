@@ -18,6 +18,7 @@ import { SelectPill, Spinner, syncAnimations } from './components';
 import type { Effort } from './models';
 import { openLightbox } from './Lightbox';
 import { ModelPicker } from './ModelPicker';
+import { MachinePicker } from './MachinePicker';
 import type { Profile } from './types';
 import { UsagePills } from './Usage';
 import { listen, unlockMic, type Listening } from './mic';
@@ -286,6 +287,11 @@ interface Props {
   account?: string;
   /** Shown beside the usage pills: the chat's context meter. */
   extra?: ReactNode;
+  /** The machine the agent runs on, picked beside the model once there's more than one; throw to show the error. */
+  machine?: string;
+  onMachine?: (machine: string) => Promise<void> | void;
+  /** Said under the options while a move to another machine waits for the agent to finish. */
+  machineNote?: string;
   /** Resolves once the message is accepted; throw to keep the text and show the error. */
   onSend: (message: { prompt: string; images: string[]; profile: Profile; model: string; effort: Effort | '' }) => Promise<void>;
 }
@@ -304,6 +310,9 @@ export function Composer({
   suggestions,
   onCall,
   extra,
+  machine,
+  onMachine,
+  machineNote,
   onSend,
 }: Props) {
   const [prompt, setPrompt] = useState(() => readDraft(draftKey));
@@ -581,9 +590,20 @@ export function Composer({
             setEffort(next.effort);
           }}
         />
+        {machine !== undefined && onMachine && (
+          <MachinePicker
+            machine={machine}
+            working={working}
+            onChange={(next) => {
+              setError(null);
+              Promise.resolve(onMachine(next)).catch((err) => setError((err as Error).message));
+            }}
+          />
+        )}
         {extra}
         <UsagePills refreshKey={working} account={account} />
       </div>
+      {machineNote && <p className="composer-aside">{machineNote}</p>}
     </form>
   );
 }

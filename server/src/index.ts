@@ -31,6 +31,7 @@ import { readAllUsage } from './usage.js';
 import { ACCOUNTS } from './accounts.js';
 import { checkSwitch, currentSwitch, endSwitch, startSwitch } from './switch.js';
 import { MACHINE } from './machine.js';
+import { isMachine, LOCAL, LOCAL_MACHINE, MACHINES, machineStatus, remoteImage } from './machines.js';
 import { Messaging } from './messaging.js';
 import { chatTask, createTask, deleteTask, getTask, linkChat, listTasks, NotFound, openCounts, taskNote, updateTask, type TaskState } from './tasks.js';
 
@@ -164,6 +165,20 @@ app.patch('/api/projects/:id', (req, res) => {
   res.json(updateProject(req.params.id, req.body ?? {}));
 });
 
+// The computers agents can run on (MACHINES in .env), this one first, with whether each answers
+// over SSH (checked at most every 30 s) and how many agents run on it now.
+app.get('/api/machines', async (_req, res) => {
+  const running = new Map<string, number>();
+  for (const run of runs.list({ live: true })) running.set(run.machine ?? LOCAL, (running.get(run.machine ?? LOCAL) ?? 0) + 1);
+  const others = await Promise.all(
+    MACHINES.map(async (m) => {
+      const status = await machineStatus(m);
+      return { id: m.id, name: m.name, ssh: m.ssh, local: false, online: status.ok, error: status.ok ? undefined : status.error, running: running.get(m.id) ?? 0 };
+    }),
+  );
+  res.json([{ id: LOCAL, name: LOCAL_MACHINE.name, ssh: null, local: true, online: true, running: running.get(LOCAL) ?? 0 }, ...others]);
+});
+
 app.delete('/api/projects/:id', (req, res) => {
   if (runs.list({ projectId: req.params.id, live: true }).length) {
     throw new ValidationError('Stop the running agents in this project first');
@@ -223,7 +238,7 @@ app.get('/api/runs', (req, res) => {
 
 // Starts a run. Pass chatId to send a follow-up in an existing chat; projectId can then be left out.
 app.post('/api/runs', async (req, res) => {
-  const { projectId, prompt, chatId, profile, model, effort, voice, images, task: taskRef } = req.body ?? {};
+  const { projectId, prompt, chatId, profile, model, effort, voice, images, task: taskRef, machine } = req.body ?? {};
   if (chatId !== undefined && typeof chatId !== 'string') throw new ValidationError('chatId must be a string');
   const chatProjectId = chatId ? runs.chatRuns(chatId)[0]?.project_id : undefined;
   if (chatId && !chatProjectId) throw new ValidationError('Chat not found');
@@ -234,6 +249,7 @@ app.post('/api/runs', async (req, res) => {
   if (effort !== undefined && effort !== null && effort !== '' && !EFFORTS.includes(effort)) {
     throw new ValidationError('Unknown effort level');
   }
+  if (machine !== undefined && !isMachine(machine)) throw new ValidationError('Unknown machine');
   // A new chat started from a task: the agent is told what the task says, and the task lists the chat.
   if (taskRef !== undefined && (typeof taskRef !== 'string' || chatId)) throw new ValidationError('task must be a task ref, for a new chat');
   const task = taskRef ? await getTask(project, taskRef) : null;
@@ -245,6 +261,7 @@ app.post('/api/runs', async (req, res) => {
     voice: voice === true,
     images: checkImages(images),
     note: task ? taskNote(task) : undefined,
+    machine,
   });
   if (task) linkChat(run.chat_id, project.id, task.ref);
   messaging.userWrote(run.chat_id);
@@ -280,6 +297,8 @@ app.get('/api/chats/:id', (req, res) => {
     task: chatTask(req.params.id),
     // Its address for other chats' agents, which chats it takes messages from, and pairs waiting for you.
     messaging: messaging.chatInfo(req.params.id),
+    // Where its next run goes unless the composer picks another: where it last ran.
+    machine: chatRuns[chatRuns.length - 1].machine ?? LOCAL,
   });
 });
 
@@ -332,8 +351,9 @@ app.post('/api/chats/:id/messages', (req, res) => {
   if (!chatRuns.length) return void res.status(404).json({ error: 'Chat not found' });
   const project = getProject(chatRuns[0].project_id);
   if (!project) throw new ValidationError('Project not found');
-  const { text, profile, model, effort, voice, cutOff, images, fresh } = req.body ?? {};
+  const { text, profile, model, effort, voice, cutOff, images, fresh, machine } = req.body ?? {};
   if (profile !== undefined && !PROFILES.includes(profile)) throw new ValidationError('Unknown profile');
+  if (machine !== undefined && !isMachine(machine)) throw new ValidationError('Unknown machine');
   if (effort !== undefined && effort !== null && effort !== '' && !EFFORTS.includes(effort)) {
     throw new ValidationError('Unknown effort level');
   }
@@ -345,6 +365,7 @@ app.post('/api/chats/:id/messages', (req, res) => {
     cutOff: voice === true && typeof cutOff === 'string' && cutOff.trim() ? cutOff.trim().slice(0, 400) : undefined,
     images: checkImages(images),
     fresh: fresh === true,
+    machine,
   });
   messaging.userWrote(req.params.id);
   res.status(201).json(result.run ? { run: result.run } : { queued: true, eventId: result.eventId });
@@ -544,10 +565,16 @@ app.get('/api/uploads/:id', (req, res) => {
   });
 });
 
-// A plot or picture an agent put in its reply, by its path on this Mac (see localImage).
-app.get('/api/files', (req, res) => {
+// A plot or picture an agent put in its reply, by its path on this Mac (see localImage), or on
+// the machine the agent ran on (remoteImage).
+app.get('/api/files', async (req, res) => {
   const image = typeof req.query.path === 'string' ? localImage(req.query.path) : undefined;
-  if (!image) return void res.status(404).json({ error: 'Image not found' });
+  if (!image) {
+    const remote = typeof req.query.path === 'string' ? await remoteImage(req.query.path) : undefined;
+    if (!remote) return void res.status(404).json({ error: 'Image not found' });
+    res.set({ 'Content-Type': remote.type, 'Content-Security-Policy': 'sandbox', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-cache' });
+    return void res.send(remote.data);
+  }
   res.set({
     'Content-Type': image.type,
     'Content-Security-Policy': 'sandbox',

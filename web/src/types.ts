@@ -34,6 +34,8 @@ export interface Run {
   created_at: number;
   finished_at: number | null;
   active?: boolean;
+  /** The machine it ran on: null for this computer. */
+  machine: string | null;
 }
 
 export interface ChatSummary {
@@ -96,6 +98,8 @@ export interface Chat {
   task: { projectId: string; ref: string } | null;
   /** Its address for other chats' agents, and what's going on between them. */
   messaging: ChatMessaging;
+  /** Where it last ran, so where its next run goes unless the composer picks another ('local' for this computer). */
+  machine: string;
 }
 
 /** A chat as messaging names it. */
@@ -241,4 +245,19 @@ export interface TaskList {
   tasks: Task[];
   /** Where each project's tasks come from: its GitHub repo, or here (null), and why they couldn't be read. */
   sources: { projectId: string; repo: string | null; error?: string }[];
+}
+
+/** A computer agents can run on: this one (id 'local', always first), or another reached over SSH (MACHINES in .env). */
+export interface Machine {
+  id: string;
+  name: string;
+  /** What ssh connects to, like me@laptop; null for this computer. */
+  ssh: string | null;
+  local: boolean;
+  /** Answered over SSH at its latest check (every 30 s at most); this computer always is. */
+  online: boolean;
+  /** Why it didn't answer. */
+  error?: string;
+  /** Agents running on it now. */
+  running: number;
 }

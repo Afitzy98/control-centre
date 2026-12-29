@@ -2010,6 +2010,11 @@ textarea {
   display: none;
 }
 
+.picker-row > svg:first-child {
+  flex: none;
+  color: var(--text-3);
+}
+
 @media (max-width: 899.98px) {
   .picker-scrim {
     display: block;
@@ -2808,6 +2813,12 @@ pre.out.failed {
   }
 }
 
+.composer-aside {
+  padding: 0 6px;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
 .composer-options {
   display: flex;
   align-items: center;
@@ -3120,6 +3131,24 @@ pre.out.failed {
 
   .composer-options .picker-wrap {
     min-width: 0;
+  }
+
+  /* The machine keeps its icon, and names only another machine, kept short, so the row stays one line. */
+  .composer-options .machine-pill > svg:first-child {
+    display: block;
+  }
+
+  .composer-options .machine-pill .select-pill-text {
+    max-width: 6em;
+  }
+
+  .composer-options .machine-pill.is-local .select-pill-text {
+    display: none;
+  }
+
+  /* Permissions is short: the model's name gives way first. */
+  .composer-options > .select-pill:first-child {
+    flex: none;
   }
 
   .usage-icon {
@@ -5462,4 +5491,41 @@ a.task-main:active {
   .turn-badge a:hover {
     text-decoration: underline;
   }
+}
+
+/* --- Machines: other computers agents run on ----------------------------------------- */
+
+.machine-note,
+.machine-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.machine-note svg {
+  flex: none;
+  color: var(--cyan);
+}
+
+.machine-status {
+  font-size: 12px;
+}
+
+.machine-dot {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  vertical-align: middle;
+  background: var(--red);
+}
+
+.machine-dot.on {
+  background: var(--green);
+}
+
+.picker-row:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }

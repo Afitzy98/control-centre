@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
 import { closeSync, fstatSync, mkdirSync, openSync, readSync } from 'node:fs';
 import type { EffortLevel, HookCallbackMatcher, McpServerConfig, Options, PermissionResult, PermissionUpdate, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentQuery, StartAgent } from './agent.js';
@@ -8,7 +9,8 @@ import { db } from './db.js';
 import { ValidationError, type Profile, type Project } from './projects.js';
 import { supportsAdaptiveThinking } from './models.js';
 import { projectBrief } from './brief.js';
-import { attachmentsOnly, filesDir, filesNote, imageBlock, plotsDir } from './uploads.js';
+import { attachedFile, attachmentsOnly, filesDir, filesNote, imageBlock, plotsDir } from './uploads.js';
+import { cliArgs, launch, LOCAL, machineName, moveSession, prepareLaunch, pullPlots, rehome, remoteTail, sendFiles, stopRemote, toRemote, type RemoteLaunch } from './machines.js';
 import { recordRateLimit } from './usage.js';
 import { ACCOUNTS, accountEnv } from './accounts.js';
 import { effectiveAccount, type AccountSwitch } from './switch.js';
@@ -42,6 +44,8 @@ export interface Run {
   agent_message: string | null;
   /** Tokens it used, as Claude Code counted them with its cost. */
   tokens: number | null;
+  /** The machine it ran on (machines.ts): null for this computer. */
+  machine: string | null;
 }
 
 export interface RunEvent {
@@ -131,6 +135,8 @@ export interface MessageOptions {
   images?: string[];
   /** Starts a new session rather than resuming the chat's: after Claude's safeguards flagged it. */
   fresh?: boolean;
+  /** The machine to run on (machines.ts); a chat's runs otherwise stay where it last ran. */
+  machine?: string;
 }
 
 /**
@@ -194,17 +200,28 @@ const forAgent = (text: string, voice?: boolean, cutOff?: string) =>
  * lets the query finish. Messages are pushed only when they should reach the agent.
  */
 class InputStream implements AsyncIterable<SDKUserMessage> {
-  private ready: SDKUserMessage[] = [];
+  private ready: { message: SDKUserMessage; sent?: Promise<void> }[] = [];
   private wake?: () => void;
   closed = false;
+  /** On another machine: attached files are copied there first, and the note gives their paths there. */
+  remote?: { home: string; send: (files: string[]) => Promise<void> };
 
   push(uuid: string, text: string, images?: string[]): void {
     // Attached images go first, as Claude reads them best, then where any files are, then the words.
     const blocks = (images ?? []).map(imageBlock).filter((b) => b !== null);
-    const files = filesNote(images);
+    let files = filesNote(images);
+    let sent: Promise<void> | undefined;
+    if (files && this.remote) {
+      const { home, send } = this.remote;
+      const paths = (images ?? []).flatMap((id) => attachedFile(id)?.file ?? []);
+      for (const file of paths) files = files.replace(file, toRemote(file, home));
+      files = files.replace('saved on this computer', 'copied to this computer');
+      sent = send(paths).catch((e) => console.error('Copying attached files:', e instanceof Error ? e.message : e));
+    }
     if (files) text = `${files}\n\n${text}`;
     const content = blocks.length ? [...blocks, { type: 'text' as const, text }] : text;
-    this.ready.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, uuid: uuid as SDKUserMessage['uuid'] });
+    const message: SDKUserMessage = { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, uuid: uuid as SDKUserMessage['uuid'] };
+    this.ready.push({ message, sent });
     this.wake?.();
   }
 
@@ -215,7 +232,11 @@ class InputStream implements AsyncIterable<SDKUserMessage> {
 
   async *[Symbol.asyncIterator](): AsyncGenerator<SDKUserMessage> {
     for (;;) {
-      while (this.ready.length) yield this.ready.shift()!;
+      while (this.ready.length) {
+        const next = this.ready.shift()!;
+        if (next.sent) await next.sent;
+        yield next.message;
+      }
       if (this.closed) return;
       await new Promise<void>((resolve) => (this.wake = resolve));
       this.wake = undefined;
@@ -228,6 +249,10 @@ interface ActiveRun {
   chatId: string;
   seq: number;
   project: Project;
+  /** The machine it runs on (LOCAL for this computer), how Claude Code is started there, and the machine to fetch its session from first. */
+  machine: string;
+  remote?: RemoteLaunch;
+  sessionFrom?: string;
   /** The Claude Code login it runs on: its project's when it started, or the one borrowed for it (switch.ts). */
   account: string;
   query?: AgentQuery;
@@ -261,8 +286,8 @@ interface ActiveRun {
   background: { id: string; description: string; type: string }[];
   /** Its turn is over but that work is still going: kept open, so you can keep talking to it meanwhile. */
   heldForBackground?: boolean;
-  /** Ended to carry its chat onto the account borrowed for it since it started: it finishes as done, not stopped. */
-  movedAccount?: boolean;
+  /** Ended to carry its chat onto the account borrowed for it since it started, or onto another machine: it finishes as done, not stopped. */
+  moved?: boolean;
   /** Where Claude Code writes each background command's output (by task id), its latest lines, and the timer following them. */
   outputs: Map<string, string>;
   tails: Map<string, string>;
@@ -277,6 +302,10 @@ interface ActiveRun {
   compactWhenDone?: boolean;
   /** The message from another chat's agent it was started for. */
   agentMessage?: InboundMessage;
+  /** Its session was on another machine and couldn't be brought over: it starts a new one. */
+  sessionLost?: boolean;
+  /** Background output being fetched from another machine. */
+  tailing?: Set<string>;
   /** The model init reported, and the context the latest top-level response used: a fallback measure. */
   model?: string;
   contextTokens?: number;
@@ -345,20 +374,25 @@ function tailOf(file: string): string | null {
     const start = Math.max(0, size - TAIL_BYTES);
     const buf = Buffer.alloc(size - start);
     readSync(fd, buf, 0, buf.length, start);
-    let lines = buf
-      .toString('utf8')
-      .replace(ANSI, '')
-      .replace(/\r\n/g, '\n')
-      .split('\n')
-      .map((line) => line.slice(line.lastIndexOf('\r') + 1));
-    if (start > 0) lines = lines.slice(1); // the first may be cut mid-line
-    while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
-    return lines.slice(-TAIL_LINES).join('\n');
+    return tailText(buf, start > 0);
   } catch {
     return null;
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
+}
+
+/** The last lines of a command's output, as a terminal would show them. `cut`: it starts mid-file. */
+function tailText(buf: Buffer, cut: boolean): string {
+  let lines = buf
+    .toString('utf8')
+    .replace(ANSI, '')
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.slice(line.lastIndexOf('\r') + 1));
+  if (cut) lines = lines.slice(1); // the first may be cut mid-line
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  return lines.slice(-TAIL_LINES).join('\n');
 }
 
 /** A background command's id and output file, from the tool result Claude Code answers its start with. */
@@ -720,6 +754,10 @@ export class RunManager {
       }
       for (const id of live) {
         const file = run.outputs.get(id);
+        if (file && run.remote) {
+          this.followRemote(run, id, file);
+          continue;
+        }
         const tail = file && tailOf(file);
         if (!tail || tail === run.tails.get(id)) continue;
         run.tails.set(id, tail);
@@ -728,6 +766,21 @@ export class RunManager {
     };
     run.tailTimer = setInterval(tick, 1000);
     tick();
+  }
+
+  /** A background command's output on another machine, fetched over SSH a request at a time. */
+  private followRemote(run: ActiveRun, id: string, file: string): void {
+    run.tailing ??= new Set();
+    if (run.tailing.has(id)) return;
+    run.tailing.add(id);
+    void remoteTail(run.machine, file, TAIL_BYTES)
+      .then((buf) => {
+        const tail = buf && tailText(buf, buf.length >= TAIL_BYTES);
+        if (!tail || tail === run.tails.get(id) || run.finished) return;
+        run.tails.set(id, tail);
+        this.transient(run, 'background_output', id, 0, tail);
+      })
+      .finally(() => run.tailing?.delete(id));
   }
 
   private transient(run: ActiveRun, type: TransientEvent['type'], key: string, offset: number, text: string): void {
@@ -767,6 +820,8 @@ export class RunManager {
       fresh?: boolean;
       /** Started to read a message from another chat's agent: that's its input, not a prompt of yours. */
       agentMessage?: InboundMessage;
+      /** The machine to run on (machines.ts); otherwise where the chat last ran, or this computer. */
+      machine?: string;
     } = {},
   ): Run {
     if (!prompt.trim() && !opts.images?.length) throw new ValidationError('Prompt is empty');
@@ -789,6 +844,11 @@ export class RunManager {
 
     const now = Date.now();
     const id = randomUUID();
+    // Where it runs: the machine picked in the composer, else where the chat last ran.
+    const machine = opts.machine ?? last?.machine ?? LOCAL;
+    // The session it resumes lives on the machine that last ran it: if that's another, it's copied over first.
+    const sessionRun = resumeFrom ? this.chatRuns(opts.chatId!).findLast((r) => r.session_id === resumeFrom) : undefined;
+    const sessionFrom = sessionRun && (sessionRun.machine ?? LOCAL) !== machine ? (sessionRun.machine ?? LOCAL) : undefined;
     const run: Run = {
       id,
       project_id: project.id,
@@ -811,17 +871,20 @@ export class RunManager {
       replied_at: null,
       agent_message: opts.agentMessage?.id ?? null,
       tokens: null,
+      machine: machine === LOCAL ? null : machine,
     };
     db.prepare(
-      `INSERT INTO runs (id, project_id, chat_id, resumed_from, prompt, profile, model, effort, fast, status, created_at, agent_message)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(run.id, run.project_id, run.chat_id, run.resumed_from, run.prompt, run.profile, run.model, run.effort, run.fast, run.status, now, run.agent_message);
+      `INSERT INTO runs (id, project_id, chat_id, resumed_from, prompt, profile, model, effort, fast, status, created_at, agent_message, machine)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(run.id, run.project_id, run.chat_id, run.resumed_from, run.prompt, run.profile, run.model, run.effort, run.fast, run.status, now, run.agent_message, run.machine);
 
     const active: ActiveRun = {
       id: run.id,
       chatId: run.chat_id,
       seq: 0,
       project,
+      machine,
+      sessionFrom,
       account: effectiveAccount(project.account),
       input: new InputStream(),
       queued: [],
@@ -991,6 +1054,10 @@ export class RunManager {
       if (run.queued.length) this.moveAccount(run);
       return 0;
     }
+    if (this.leaving(run)) {
+      this.moveMachine(run);
+      return 0;
+    }
     let handed = 0;
     for (const message of run.queued.splice(0)) {
       run.input.push(message.uuid, forAgent(message.text, message.opts.voice, message.opts.cutOff), message.opts.images);
@@ -1021,7 +1088,20 @@ export class RunManager {
   private moveAccount(run: ActiveRun): void {
     const label = (id: string) => ACCOUNTS.find((a) => a.id === id)?.label ?? id;
     this.emit(run, 'account_moved', { from: label(run.account), to: label(effectiveAccount(run.project.account)), background: run.background.length });
-    run.movedAccount = true;
+    run.moved = true;
+    void this.stop(run.id);
+  }
+
+  /** A message waiting for it was sent for another machine than the one it runs on. */
+  private leaving(run: ActiveRun): boolean {
+    return run.queued.some((m) => m.opts.machine !== undefined && m.opts.machine !== run.machine);
+  }
+
+  /** Ends the run, so what's queued starts the chat's next run on the machine it was sent for. Background work it holds ends with it. */
+  private moveMachine(run: ActiveRun): void {
+    const to = run.queued.find((m) => m.opts.machine !== undefined && m.opts.machine !== run.machine)!.opts.machine!;
+    this.emit(run, 'machine_moved', { from: machineName(run.machine), to: machineName(to), background: run.background.length });
+    run.moved = true;
     void this.stop(run.id);
   }
 
@@ -1110,7 +1190,22 @@ export class RunManager {
       hooks: { PostToolUse: [this.boundaryHook(active)], PostToolUseFailure: [this.boundaryHook(active)] },
       // Start Claude Code as the SDK would, but watch the process, so a run never outlives it.
       spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
-        const child = spawn(command, args, { cwd, env, signal, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+        // On another machine: the same Claude Code, started there over SSH.
+        const remote = active.remote;
+        const child = remote
+          ? launch(remote, active.id, { args: cliArgs(command, args), cwd, env })
+          : spawn(command, args, { cwd, env, signal, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+        // The SDK aborts only after closing its input and a grace period: end ssh, and Claude Code there.
+        if (remote) {
+          signal.addEventListener(
+            'abort',
+            () => {
+              child.kill('SIGTERM');
+              stopRemote(remote, active.id);
+            },
+            { once: true },
+          );
+        }
         let stderr = '';
         child.stderr.on('data', (chunk) => (stderr = (stderr + chunk).slice(-2000)));
         child.on('error', () => {}); // the SDK sees spawn failures through the streams
@@ -1125,7 +1220,7 @@ export class RunManager {
     // Stream output as it's written, with a summary of the model's thinking, as Claude Code shows it.
     options.includePartialMessages = true;
     if (supportsAdaptiveThinking(run.model)) options.thinking = { type: 'adaptive', display: 'summarized' };
-    if (run.resumed_from) options.resume = run.resumed_from;
+    if (run.resumed_from && !active.sessionLost) options.resume = run.resumed_from;
     if (config.maxBudgetUsd !== undefined) options.maxBudgetUsd = config.maxBudgetUsd;
     // Listing chats and messaging their agents: the control centre's own tools, allowed in every profile.
     const messaging = this.inbox ? [`mcp__${MESSAGING_SERVER}__list_chats`, `mcp__${MESSAGING_SERVER}__send_message`] : [];
@@ -1155,6 +1250,13 @@ export class RunManager {
         break;
     }
     options.allowedTools = [...(options.allowedTools ?? []), ...messaging];
+    // On another machine, its paths are under that machine's home folder.
+    const remote = active.remote;
+    if (remote) {
+      const prompt = options.systemPrompt;
+      if (prompt && !Array.isArray(prompt) && typeof prompt === 'object' && prompt.type === 'preset' && prompt.append) prompt.append = rehome(prompt.append, homedir(), remote.home);
+      options.additionalDirectories = options.additionalDirectories?.map((dir) => toRemote(dir, remote.home));
+    }
     return options;
   }
 
@@ -1163,7 +1265,8 @@ export class RunManager {
       hooks: [
         async () => {
           // On an account that's out of usage now: what's queued waits for the turn to end, then moves.
-          if (!this.standingIn(active)) this.deliver(active);
+          // One sent for another machine waits for the turn to end, then starts a run there.
+          if (!this.standingIn(active) && !this.leaving(active)) this.deliver(active);
           // Let the SDK write the messages before this hook's answer, so they arrive first.
           await new Promise((resolve) => setImmediate(resolve));
           return {};
@@ -1374,6 +1477,8 @@ export class RunManager {
   private async afterTurn(active: ActiveRun, result: any): Promise<void> {
     const compacted = Boolean(active.compactTurn);
     active.compactTurn = false;
+    // Plots it saved on another machine, brought here so the chat keeps them.
+    if (active.remote) void pullPlots(active.machine).catch(() => {});
     if (!active.stopping && !active.input.closed) await this.measureContext(active, result);
     if (active.stopping || active.input.closed) {
       active.input.close();
@@ -1438,6 +1543,29 @@ export class RunManager {
     }
   }
 
+  /**
+   * A run on another machine: reach it (failing the run at once if it's offline) and find Claude
+   * Code there. A chat that last ran elsewhere brings its session along; if that can't be done, the
+   * agent starts afresh, and the chat says so.
+   */
+  private async prepareMachine(active: ActiveRun, run: Run): Promise<void> {
+    const say = (text: string) => this.emit(active, 'machine_status', { text });
+    if (active.machine !== LOCAL) {
+      active.remote = await prepareLaunch(active.machine, active.project.path);
+      const machine = active.machine;
+      active.input.remote = { home: active.remote.home, send: (files) => sendFiles(machine, files) };
+    }
+    if (active.sessionFrom !== undefined && run.resumed_from) {
+      say(`Bringing the conversation over from ${machineName(active.sessionFrom)}`);
+      try {
+        await moveSession(run.resumed_from, active.sessionFrom, active.machine, active.project.path);
+      } catch (e) {
+        active.sessionLost = true;
+        say(`${e instanceof Error ? e.message : String(e)} The agent starts afresh: it has none of the chat above.`);
+      }
+    }
+  }
+
   private async execute(active: ActiveRun, project: Project, run: Run): Promise<void> {
     this.emit(active, 'prompt', {
       prompt: run.prompt,
@@ -1450,9 +1578,13 @@ export class RunManager {
       compact: active.compactRun || undefined,
       // Started by a message from another chat's agent: shown as that, not as yours.
       agent: active.agentMessage && { id: active.agentMessage.id, from: active.agentMessage.from, fromChat: active.agentMessage.fromChat, replyTo: active.agentMessage.replyTo },
+      // Where it runs: the chat notes when that changes.
+      machine: active.machine === LOCAL ? undefined : active.machine,
+      machineName: machineName(active.machine),
     });
     let finalStatus: RunStatus = 'done';
     try {
+      await this.prepareMachine(active, run);
       if (active.compactRun) this.sendCompact(active, 'manual');
       else {
         // Ahead of the words: its sends that failed since it last ran, and any note (a task).
@@ -1471,7 +1603,11 @@ export class RunManager {
         finalStatus = 'stopped';
       } else {
         finalStatus = 'error';
-        const message = err instanceof Error ? err.message : String(err);
+        let message = err instanceof Error ? err.message : String(err);
+        // ssh's own exit code: the machine went away, not Claude Code.
+        if (active.remote && /exited with code 255\b/.test(message)) {
+          message = `Lost the connection to ${active.remote.machine.name}. Reply to carry on, or pick another machine.`;
+        }
         db.prepare('UPDATE runs SET error = ? WHERE id = ?').run(message, run.id);
         this.emit(active, 'error', { message });
       }
@@ -1484,9 +1620,10 @@ export class RunManager {
   private finish(active: ActiveRun, status: RunStatus): void {
     if (active.finished) return;
     active.finished = true;
-    if (active.movedAccount && status === 'stopped') status = 'done';
+    if (active.moved && status === 'stopped') status = 'done';
     clearInterval(active.tailTimer);
     active.input.close();
+    if (active.remote) void pullPlots(active.machine).catch(() => {});
     this.active.delete(active.id);
     if (!active.interrupted) {
       db.prepare('UPDATE runs SET status = ?, finished_at = ? WHERE id = ?').run(status, Date.now(), active.id);
@@ -1518,7 +1655,9 @@ export class RunManager {
       for (const pending of active.approvals.values()) pending.resolve({ decision: 'deny', message: 'The agent stopped' });
       // Its reply was in and it was only waiting on background work: that's done, not failed.
       if (active.stopping || active.idleSince !== undefined) return this.finish(active, active.stopping ? 'stopped' : 'done');
-      const message = `The agent’s process ended (${exit}) without finishing the run, so it was closed. Reply to carry on.`;
+      const message = active.remote && exit === 255
+        ? `Lost the connection to ${active.remote.machine.name}, so the run was closed. Reply to carry on, or pick another machine.`
+        : `The agent’s process ended (${exit}) without finishing the run, so it was closed. Reply to carry on.`;
       db.prepare('UPDATE runs SET error = COALESCE(error, ?) WHERE id = ?').run(message, active.id);
       this.emit(active, 'error', { message });
       this.finish(active, 'error');

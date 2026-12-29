@@ -33,7 +33,9 @@ export type Block =
   | { key: string; kind: 'user'; message: UserMessage }
   | { key: string; kind: 'compact'; compact: Compaction }
   | { key: string; kind: 'flagged'; message: string }
-  | { key: string; kind: 'agent'; note: AgentNote };
+  | { key: string; kind: 'agent'; note: AgentNote }
+  /** Getting a run going on another machine: connecting, copying Claude Code, bringing the conversation over. */
+  | { key: string; kind: 'machine'; text: string };
 
 /** The conversation being summarised to free up context: after a long turn, when you asked, or at Claude Code's limit. */
 export interface Compaction {
@@ -167,6 +169,9 @@ export function buildTranscript(events: RunEvent[]) {
         // Claude Code exits with an error after a flag: the flag is the news.
         if (!blocks.some((b) => b.kind === 'flagged')) blocks.push({ key: `e${e.seq}`, kind: 'error', message: d.message });
         break;
+      case 'machine_status':
+        blocks.push({ key: `s${e.seq}`, kind: 'machine', text: d.text });
+        break;
       case 'compacting':
         blocks.push({ key: `c${e.seq}`, kind: 'compact', compact: { trigger: d.trigger, state: 'running' } });
         break;
@@ -239,6 +244,8 @@ export function BlockView({ block, base, live = false, chatId, onRephrase }: { b
       );
     case 'compact':
       return <CompactLine compact={block.compact} live={live} />;
+    case 'machine':
+      return <p className="turn-note machine-status">{block.text}</p>;
     case 'flagged':
       return (
         <div className="callout bad">
