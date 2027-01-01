@@ -127,11 +127,26 @@ The chats, their history and the app stay on this computer, but each message can
 
 Each machine needs:
 
-- SSH from this computer with no password prompt (`ssh -o BatchMode=yes user@host true` must work; Tailscale SSH does, once its check mode isn't asking you to sign in again).
+- SSH from this computer with no password prompt (`ssh -o BatchMode=yes user@host true` must work). With Tailscale SSH (`sudo tailscale up --ssh` on the machine), the tailnet policy's default SSH rule uses `"action": "check"`, which asks for a browser sign-in every so often and stalls runs: change it to `"accept"` under Access controls in the admin console. If the machine's MagicDNS name doesn't resolve from here, use its `100.x` address.
 - Claude Code signed in. It runs `~/control-centre/node_modules/@anthropic-ai/claude-agent-sdk-<os>-<arch>/claude` if there's a checkout of this repo there (the same version as the SDK here when both are up to date), else `~/.local/bin/claude`, else `claude` on its PATH. It uses its own login: tokens and API keys from here are never sent, so a project on another account counts against that machine's login.
 - The project at the same place under its home folder (`~/Projects/app` here is `~/Projects/app` there).
 
 Paths under your home folder are mapped to the machine's home in the agent's folder, arguments and environment. Files attached to a message are copied over first, plots the agent saves come back here after each turn, and a chat that moves takes its Claude Code session file along, so the agent carries on where it left off.
+
+### Keeping machines reachable
+
+A computer that's asleep can't answer: not the one running the app (then the app itself doesn't open), nor a machine a chat runs on. On Linux:
+
+- `sudo loginctl enable-linger $USER` starts the service at boot, not only once you log in at the screen, so the app comes back after a restart or power cut on its own.
+- `sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target` stops it sleeping at all (the screen still turns off; `unmask` undoes it). On a laptop that stays shut, also set `HandleLidSwitchExternalPower=ignore` in a file under `/etc/systemd/logind.conf.d/`.
+
+If you'd rather let it sleep, Wake-on-LAN wakes it with a "magic packet" from another device on the same home network:
+
+- On a wired connection: `sudo nmcli connection modify "Wired connection 1" 802-3-ethernet.wake-on-lan magic`, then `sudo nmcli connection up "Wired connection 1"`. Some laptops also need Wake on LAN (or "Power on by PCI-E") turned on in the BIOS.
+- On Wi-Fi, if `iw phy` lists "wake up on magic packet" under WoWLAN support: `nmcli connection modify <wifi name> 802-11-wireless.wake-on-wlan magic` (applies from the next reconnect; `sudo iw phy0 wowlan enable magic-packet` turns it on now). Whether it works also depends on the router, so test it.
+- To send the packet, a Wake-on-LAN app on your phone (on Android, Wake On Lan by Mike Webb) with the machine's MAC address (`cat /sys/class/net/<interface>/address`) and your network's broadcast address, such as `192.168.1.255`.
+
+The packet only travels within your home network, not over Tailscale, so the phone has to be on your home Wi-Fi to send it. Test it once: put the machine to sleep, send the packet, and see it come back.
 
 ## Access and security
 
