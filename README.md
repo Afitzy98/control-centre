@@ -123,7 +123,7 @@ Anthropic's [legal and compliance page](https://code.claude.com/docs/en/legal-an
 
 ## Other machines
 
-The chats, their history and the app stay on this computer, but each message can run its agent, and so its commands and builds, on another computer: handy when this one is busy. List them in `.env` as `MACHINES=Laptop=me@100.100.1.2` (a label, then what `ssh` connects to; more after commas) and restart. The composer then has a machine picker beside the model, with a dot for whether each answers (checked every 30 s); one that doesn't can't be picked, and a message sent to it anyway fails at once saying it's offline. A chat stays on the machine it last ran on; picking another while the agent works moves the chat when its turn ends.
+The chats, their history and the app stay on this computer, but each message can run its agent, and so its commands and builds, on another computer: handy when this one is busy. List them in `.env` as `MACHINES=Laptop=me@100.100.1.2` (a label, then what `ssh` connects to; more after commas) and restart (`MACHINE_NAME=Desktop` names the computer the app runs on; otherwise it's "This computer", which reads oddly from a browser on another one). The composer then has a machine picker beside the model, with a dot for whether each answers (checked every 30 s); one that doesn't can't be picked, and a message sent to it anyway fails at once saying it's offline. A chat stays on the machine it last ran on; picking another while the agent works moves the chat when its turn ends.
 
 Each machine needs:
 

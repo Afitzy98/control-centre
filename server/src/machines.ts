@@ -28,7 +28,9 @@ export interface Machine {
 }
 
 export const LOCAL = 'local';
-export const LOCAL_MACHINE: Machine = { id: LOCAL, name: `This ${MACHINE}`, ssh: '' };
+// MACHINE_NAME names the computer the app runs on ("Desktop"), since "This computer" reads wrong
+// from a browser on another one.
+export const LOCAL_MACHINE: Machine = { id: LOCAL, name: process.env.MACHINE_NAME?.trim() || `This ${MACHINE}`, ssh: '' };
 
 export const MACHINES: Machine[] = (process.env.MACHINES ?? '')
   .split(',')
@@ -146,6 +148,39 @@ const PROBE_SCRIPT = [
   '[ -n "$b" ] || b=$(command -v claude 2>/dev/null)',
   'printf "%s\\n" "$b"',
 ].join('; ');
+
+// --- Its stats, for the stats panel -------------------------------------------------------------
+// Raw readings as "<key> <values>" lines (Linux only), parsed by stats.ts: two /proc/stat samples
+// half a second apart for the CPU, memory, disk, the hwmon temperatures, the GPU (amdgpu/i915 in
+// sysfs, else nvidia-smi) and the battery. No single quotes: awk programs are in double quotes.
+
+const STATS_SCRIPT = [
+  's1=$(head -1 /proc/stat); sleep 0.5; s2=$(head -1 /proc/stat)',
+  'echo "cpu1 $s1"; echo "cpu2 $s2"',
+  'echo "cores $(nproc)"',
+  'echo "load $(cut -d" " -f1-3 /proc/loadavg)"',
+  'echo "uptime $(cut -d" " -f1 /proc/uptime)"',
+  'awk "/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/ {print \\"mem\\", \\$1, \\$2}" /proc/meminfo',
+  'df -P -B1 / | tail -1 | awk "{print \\"disk\\", \\$2, \\$3, \\$4}"',
+  'for h in /sys/class/hwmon/hwmon*; do echo "hwmon $(cat $h/name 2>/dev/null) $(cat $h/temp1_input 2>/dev/null)"; done',
+  'for c in /sys/class/drm/card[0-9]*; do d=$c/device; [ -f $d/gpu_busy_percent ] || continue; echo "gpu $(cat $d/gpu_busy_percent) $(cat $d/mem_info_vram_total 2>/dev/null || echo 0) $(cat $d/mem_info_vram_used 2>/dev/null || echo 0) $(cat $d/hwmon/hwmon*/temp1_input 2>/dev/null | head -1) $(cat $d/hwmon/hwmon*/power1_average 2>/dev/null | head -1)"; done',
+  'command -v nvidia-smi >/dev/null && nvidia-smi --query-gpu=utilization.gpu,memory.total,memory.used,temperature.gpu,power.draw --format=csv,noheader,nounits 2>/dev/null | head -1 | tr -d " " | sed "s/^/nv /"',
+  'for b in /sys/class/power_supply/BAT*; do [ -f $b/capacity ] && echo "bat $(cat $b/capacity) $(cat $b/status)"; done',
+  'for a in /sys/class/power_supply/*; do [ "$(cat $a/type 2>/dev/null)" = Mains ] && echo "ac $(cat $a/online)"; done',
+  'true',
+].join('; ');
+
+/** The machine's raw stats lines, or null if it didn't answer. */
+export async function statsOn(id: string): Promise<string | null> {
+  const machine = getMachine(id);
+  if (!machine?.ssh) return null;
+  try {
+    const ran = await sshRun(machine, STATS_SCRIPT, '', 8000);
+    return ran.code === 0 ? ran.stdout.toString() : null;
+  } catch {
+    return null;
+  }
+}
 
 const probes = new Map<string, Probe>();
 const checking = new Map<string, Promise<Probe>>();

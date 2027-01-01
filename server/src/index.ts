@@ -26,7 +26,7 @@ import { engineAvailable, engineVoices, offerCall, touchEngine, warmEngine } fro
 import { sttAvailable, transcribe, warmStt } from './stt.js';
 import { synthesize, voiceEngine, voiceReady, VOICES, warm } from './tts.js';
 import { attachedFile, checkImages, IMAGE_TYPES, localImage, MAX_FILE_MB, saveFile, saveUpload, uploadFile } from './uploads.js';
-import { readStats } from './stats.js';
+import { readStatsFor } from './stats.js';
 import { readAllUsage } from './usage.js';
 import { ACCOUNTS } from './accounts.js';
 import { checkSwitch, currentSwitch, endSwitch, startSwitch } from './switch.js';
@@ -100,8 +100,11 @@ app.delete('/api/accounts/switch', (_req, res) => {
 });
 
 // This Mac: CPU, memory, disk, temperatures, fans and power, read when asked.
-app.get('/api/stats', async (_req, res) => {
-  res.json(await readStats());
+// `?machine=<id>` reads another machine in MACHINES over SSH instead; 503 if it doesn't answer.
+app.get('/api/stats', async (req, res) => {
+  const stats = await readStatsFor(typeof req.query.machine === 'string' ? req.query.machine : undefined);
+  if (!stats) return void res.status(503).json({ error: 'That machine is offline' });
+  res.json(stats);
 });
 
 app.get('/api/projects', async (_req, res) => {
