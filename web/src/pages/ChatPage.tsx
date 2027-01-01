@@ -17,7 +17,7 @@ import { isLive, PROFILE_LABEL, STATUS_LABEL, timeAgo } from '../util';
 import { useMachine } from '../machine';
 import { showStatsFor } from '../MacStats';
 import { MachineIcon } from '../MachinePicker';
-import { useMachines } from '../machines';
+import { setChatMachine, useMachines } from '../machines';
 
 /** What the model is writing now, before it's stored: a summary of its thinking, or the text itself. */
 export interface Draft {
@@ -324,8 +324,12 @@ export function ChatPage({ id }: { id: string }) {
   // pick while the agent works moves the chat once its turn ends (the server ends that run).
   const [picked, setPicked] = useState<string | null>(null);
   const runsOn = picked ?? chat?.machine ?? 'local';
-  // The stats panel follows the machine doing this chat's work.
-  useEffect(() => showStatsFor(runsOn), [runsOn]);
+  // The stats panel and voice transcription follow the machine doing this chat's work.
+  useEffect(() => {
+    showStatsFor(runsOn);
+    setChatMachine(runsOn);
+    return () => setChatMachine('local');
+  }, [runsOn]);
   const machines = useMachines();
   const { noteChat } = useShell();
   const models = useModels();

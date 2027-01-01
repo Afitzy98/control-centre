@@ -84,6 +84,16 @@ function sshSpawn(machine: Machine, script: string): ChildProcessWithoutNullStre
   return spawn(SSH, [...sshOptions(), machine.ssh, `sh -c '${script}'`]);
 }
 
+/**
+ * Its own connection (not the shared master, so the forward ends with it), forwarding `local` on
+ * this computer to `remote` on the machine while `script` runs there.
+ */
+export function sshForward(machine: Machine, local: number, remote: number, script: string): ChildProcessWithoutNullStreams {
+  if (script.includes("'")) throw new Error('Remote scripts must not contain single quotes');
+  const options = sshOptions().map((o) => (o.startsWith('ControlMaster=') ? 'ControlMaster=no' : o.startsWith('ControlPath=') ? 'ControlPath=none' : o));
+  return spawn(SSH, [...options, '-o', 'ExitOnForwardFailure=yes', '-L', `127.0.0.1:${local}:127.0.0.1:${remote}`, machine.ssh, `sh -c '${script}'`]);
+}
+
 /** A line of base64, for the remote end to read with `read -r` and decode. */
 const line = (text: string) => Buffer.from(text).toString('base64') + '\n';
 // Reads a line from stdin into $v, decoded.

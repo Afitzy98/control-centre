@@ -131,6 +131,8 @@ Each machine needs:
 - Claude Code signed in. It runs `~/control-centre/node_modules/@anthropic-ai/claude-agent-sdk-<os>-<arch>/claude` if there's a checkout of this repo there (the same version as the SDK here when both are up to date), else `~/.local/bin/claude`, else `claude` on its PATH. It uses its own login: tokens and API keys from here are never sent, so a project on another account counts against that machine's login.
 - The project at the same place under its home folder (`~/Projects/app` here is `~/Projects/app` there).
 
+Dictation and calls in a chat that runs on another machine are heard by Whisper on that machine, so its GPU does that work too: run `scripts/service.sh voice` there (or have its `~/.control-centre/whisper.cpp` build and a model in `~/.control-centre/models/whisper`). Without it, they're heard here.
+
 Paths under your home folder are mapped to the machine's home in the agent's folder, arguments and environment. Files attached to a message are copied over first, plots the agent saves come back here after each turn, and a chat that moves takes its Claude Code session file along, so the agent carries on where it left off.
 
 ### Keeping machines reachable

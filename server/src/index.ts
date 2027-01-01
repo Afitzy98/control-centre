@@ -596,9 +596,9 @@ app.get('/api/voices', (_req, res) => {
 });
 
 // A call is starting: load the voice model now, so the first reply isn't kept waiting.
-app.post('/api/voices/warm', (_req, res) => {
+app.post('/api/voices/warm', (req, res) => {
   warm();
-  if (sttAvailable()) warmStt().catch((err) => console.error(`Whisper: ${err.message}`));
+  if (sttAvailable()) warmStt(voiceMachine(req.query.machine)).catch((err) => console.error(`Whisper: ${err.message}`));
   res.json({ ready: voiceReady() });
 });
 
@@ -628,9 +628,12 @@ app.post('/api/call/offer', async (req, res) => {
   }
 });
 
+// `?machine=<id>` on the voice endpoints: hear it with Whisper on the machine the chat runs on.
+const voiceMachine = (id: unknown) => (isMachine(id) ? id : LOCAL);
+
 // Dictation is starting: load Whisper now, without the voice a call needs as well.
-app.post('/api/transcribe/warm', (_req, res) => {
-  if (sttAvailable()) warmStt().catch((err) => console.error(`Whisper: ${err.message}`));
+app.post('/api/transcribe/warm', (req, res) => {
+  if (sttAvailable()) warmStt(voiceMachine(req.query.machine)).catch((err) => console.error(`Whisper: ${err.message}`));
   res.json({ ok: sttAvailable() });
 });
 
@@ -638,7 +641,7 @@ app.post('/api/transcribe/warm', (_req, res) => {
 app.post('/api/transcribe', express.raw({ type: 'audio/wav', limit: '4mb' }), async (req, res) => {
   if (!Buffer.isBuffer(req.body) || req.body.length < 44) throw new ValidationError('Send the recording as a WAV');
   try {
-    res.json({ text: await transcribe(req.body) });
+    res.json({ text: await transcribe(req.body, voiceMachine(req.query.machine)) });
   } catch (err) {
     res.status(503).json({ error: `Couldn’t transcribe that: ${(err as Error).message}` });
   }

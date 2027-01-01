@@ -1,3 +1,4 @@
+import { voiceQuery } from './machines';
 import { ArrowUp, AudioLines, Camera, FileText, Mic, Paperclip, ShieldCheck, Square, X, Zap } from 'lucide-react';
 import {
   useCallback,
@@ -99,7 +100,7 @@ function useDictation(text: string, setText: Dispatch<SetStateAction<string>>) {
   useEffect(() => stop, [stop]);
 
   const toText = async (wav: Blob) => {
-    const res = await fetch('/api/transcribe', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav });
+    const res = await fetch(`/api/transcribe${voiceQuery()}`, { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error ?? `Request failed (${res.status})`);
     return String(data.text ?? '').trim();
@@ -165,7 +166,7 @@ function useDictation(text: string, setText: Dispatch<SetStateAction<string>>) {
     const id = session.current;
     keepGoing.current = true;
     unlockMic();
-    void api('/transcribe/warm', { method: 'POST' }).catch(() => {});
+    void api(`/transcribe/warm${voiceQuery()}`, { method: 'POST' }).catch(() => {});
     setListening(true);
     const next = async () => {
       const part = ++stretch.current;
