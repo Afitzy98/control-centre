@@ -2,15 +2,27 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
+import { MACHINE } from './machine.js';
 
-// Speech to text for voice calls, on this Mac: Whisper (large-v3-turbo) through whisper.cpp on the
-// GPU, about 0.8 s for a sentence, with punctuation, and far fewer misheard words than the phone's
-// own recognizer. `scripts/service.sh voice` installs whisper.cpp and the model. whisper-server
+// Speech to text for voice calls, on this computer: Whisper (large-v3-turbo) through whisper.cpp on
+// the GPU (Metal on a Mac, Vulkan on Linux), about 0.8 s for a sentence, with punctuation, and far
+// fewer misheard words than the phone's own recognizer. `scripts/service.sh voice` installs
+// whisper.cpp (Homebrew's on a Mac, built into DATA_DIR/whisper.cpp on Linux) and the model. whisper-server
 // runs on a private port next to ours, started when a call begins and stopped after a while
 // with no calls. Without it, calls use the browser's speech recognition as before.
 
-const MODEL = path.join(config.dataDir, 'models', 'whisper', 'ggml-large-v3-turbo-q5_0.bin');
-const BINARIES = ['/opt/homebrew/bin/whisper-server', '/usr/local/bin/whisper-server'];
+// The most accurate model downloaded wins: full large-v3 where the GPU has room for it (Linux
+// with a discrete card), else the turbo that `scripts/service.sh voice` fetches.
+const MODELS = ['ggml-large-v3.bin', 'ggml-large-v3-turbo.bin', 'ggml-large-v3-turbo-q5_0.bin'].map((m) =>
+  path.join(config.dataDir, 'models', 'whisper', m),
+);
+const model = () => MODELS.find((m) => existsSync(m));
+const BINARIES = [
+  '/opt/homebrew/bin/whisper-server',
+  '/usr/local/bin/whisper-server',
+  path.join(config.dataDir, 'whisper.cpp', 'build', 'bin', 'whisper-server'),
+  '/usr/bin/whisper-server',
+];
 const PORT = config.port + 11;
 const IDLE_MS = 30 * 60_000;
 
@@ -21,7 +33,7 @@ let idle: NodeJS.Timeout | undefined;
 const binary = () => BINARIES.find((b) => existsSync(b));
 
 /** Whether calls can use Whisper here. */
-export const sttAvailable = () => !!binary() && existsSync(MODEL);
+export const sttAvailable = () => !!binary() && !!model();
 
 /** Starts whisper-server if it isn't running; resolves once it answers. */
 export function warmStt(): Promise<void> {
@@ -29,7 +41,8 @@ export function warmStt(): Promise<void> {
   idle = setTimeout(stopStt, IDLE_MS).unref();
   if (up) return up;
   const bin = binary();
-  if (!bin || !existsSync(MODEL)) return Promise.reject(new Error('Whisper isn’t set up on this Mac'));
+  const MODEL = model();
+  if (!bin || !MODEL) return Promise.reject(new Error(`Whisper isn’t set up on this ${MACHINE}`));
   // Greedy decoding: as accurate as beam search for short speech, and quicker.
   const child = spawn(bin, ['-m', MODEL, '--host', '127.0.0.1', '--port', String(PORT), '-l', 'en', '-bs', '1', '-bo', '1', '-nt', '-sns'], {
     stdio: 'ignore',
