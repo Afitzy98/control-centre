@@ -1,3 +1,4 @@
+import { voiceQuery } from './machines';
 import { AudioLines, Mic, MicOff, PhoneOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
@@ -253,7 +254,7 @@ function LegacyCall({ events, drafts, active, pending, base, carried = false, ti
           speaker.current.voice = r.voices[0]?.id ?? DEVICE_VOICE;
           setVoice(speaker.current.voice);
         }
-        void api('/voices/warm', { method: 'POST' }).catch(() => {});
+        void api(`/voices/warm${voiceQuery()}`, { method: 'POST' }).catch(() => {});
       },
       () => {
         clearTimeout(fallback);
@@ -435,7 +436,7 @@ function LegacyCall({ events, drafts, active, pending, base, carried = false, ti
           setSending(true);
           let words = '';
           try {
-            const res = await fetch('/api/transcribe', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav });
+            const res = await fetch(`/api/transcribe${voiceQuery()}`, { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav });
             const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.error ?? `Transcribing failed (${res.status})`);
             words = String(data.text ?? '').trim();

@@ -15,6 +15,9 @@ import type { Chat, ChatEvent, ContextReading, Project, Run, RunStatus, Task } f
 import { taskHref, taskLabel } from '../Tasks';
 import { isLive, PROFILE_LABEL, STATUS_LABEL, timeAgo } from '../util';
 import { useMachine } from '../machine';
+import { showStatsFor } from '../MacStats';
+import { MachineIcon } from '../MachinePicker';
+import { setChatMachine, useMachines } from '../machines';
 
 /** What the model is writing now, before it's stored: a summary of its thinking, or the text itself. */
 export interface Draft {
@@ -317,6 +320,17 @@ export function ChatPage({ id }: { id: string }) {
     };
   }, [id, ends]);
 
+  // The machine your next message goes to: where the chat last ran, until you pick another. A
+  // pick while the agent works moves the chat once its turn ends (the server ends that run).
+  const [picked, setPicked] = useState<string | null>(null);
+  const runsOn = picked ?? chat?.machine ?? 'local';
+  // The stats panel and voice transcription follow the machine doing this chat's work.
+  useEffect(() => {
+    showStatsFor(runsOn);
+    setChatMachine(runsOn);
+    return () => setChatMachine('local');
+  }, [runsOn]);
+  const machines = useMachines();
   const { noteChat } = useShell();
   const models = useModels();
   useEffect(() => {
@@ -411,9 +425,20 @@ export function ChatPage({ id }: { id: string }) {
           const cutOff = !live && (status === 'stopped' || status === 'interrupted');
           // Ended to carry the chat onto the account its project is borrowing (server/src/switch.ts).
           const moved = run.events.find((e) => e.type === 'account_moved')?.data as { from: string; to: string; background?: number } | undefined;
+          // Ended so your message could carry the chat onto another machine.
+          const movedMachine = run.events.find((e) => e.type === 'machine_moved')?.data as { from: string; to: string; background?: number } | undefined;
+          // Where it ran, when that's not where the run before it did (or, to start with, not this computer).
+          const ranOn = (promptData?.machine as string | undefined) ?? '';
+          const before = i > 0 ? (turns[i - 1].events.find((e) => e.type === 'prompt')?.data.machine ?? '') : earlier > 0 ? (chat?.runs[earlier - 1]?.machine ?? '') : '';
+          const onMachine = promptData && ranOn !== before ? (ranOn ? 'Running on' : 'Back on') : null;
           return (
             <section className="turn" key={run.runId}>
               {(i > 0 || earlier > 0) && promptData && !promptData.resumedFrom && <p className="turn-note">New session. The agent has none of the chat above.</p>}
+              {onMachine && (
+                <p className="turn-note machine-note">
+                  <MachineIcon local={!ranOn} size={13} /> {onMachine} {promptData.machineName}
+                </p>
+              )}
               {agent && (
                 <p className="turn-badge">
                   Started by <a href={`#/c/${agent.fromChat}`}>{agent.from}</a>
@@ -433,6 +458,11 @@ export function ChatPage({ id }: { id: string }) {
                 <p className="turn-note">
                   Your message went to a new run on {moved.to}, which {moved.from} projects are borrowing.
                   {moved.background ? ' The background work here was stopped.' : ''}
+                </p>
+              )}
+              {movedMachine && (
+                <p className="turn-note">
+                  Your message went to a new run on {movedMachine.to}.{movedMachine.background ? ` The background work on ${movedMachine.from} was stopped.` : ''}
                 </p>
               )}
               {cutOff && <p className="turn-note">{status === 'interrupted' ? 'Interrupted by a restart. Reply to carry on.' : STATUS_LABEL[status!]}</p>}
@@ -489,11 +519,18 @@ export function ChatPage({ id }: { id: string }) {
             onStop={() => api(`/runs/${last.runId}/stop`, { method: 'POST' })}
             onCall={() => setCalling(true)}
             extra={flagged ? undefined : <ContextPill chatId={id} reading={context} autoPercent={chat.autoCompactPercent} working={active && !waiting} compacting={compacting} />}
+            machine={runsOn}
+            onMachine={setPicked}
+            machineNote={
+              active && runsOn !== (lastRun.machine ?? 'local')
+                ? `Your next message moves the chat to ${machines?.find((m) => m.id === runsOn)?.name ?? runsOn} once the agent's turn ends.`
+                : undefined
+            }
             onSend={async ({ prompt, images, profile, model, effort }) => {
               // Joins the running agent at its next step, or starts the chat's next run.
               // After a flag it's a new session, unless you've chosen another model to carry on with.
               const fresh = flagged && model === (lastRun.model ?? '');
-              await api(`/chats/${id}/messages`, { body: { text: prompt, images, profile, model, effort, fresh } });
+              await api(`/chats/${id}/messages`, { body: { text: prompt, images, profile, model, effort, fresh, machine: runsOn } });
               follow();
             }}
           />
@@ -646,6 +683,8 @@ export function NewChatPage({ projectId, taskRef }: { projectId: string; taskRef
   const { data: task, error: taskError } = usePolled<Task>(taskRef ? `/tasks/${projectId}/${taskRef}` : null, 0);
   const { projects } = useShell();
   const [calling, setCalling] = useState(false);
+  // Where it runs: this computer unless you pick another.
+  const [runsOn, setPicked] = useState('local');
   const error = projectError ?? taskError;
   const back = task ? { href: taskHref(task), label: 'Task' } : { href: `#/p/${projectId}`, label: project?.name ?? 'Project' };
   // Started from a task, the box starts with a line naming it (the chat's title), to send or add to.
@@ -706,7 +745,7 @@ export function NewChatPage({ projectId, taskRef }: { projectId: string; taskRef
           title={project.general ? 'General' : project.name}
           account={project.account}
           onSend={async (text) => {
-            const run = await api<Run>('/runs', { body: { projectId, prompt: text, voice: true, task: taskRef } });
+            const run = await api<Run>('/runs', { body: { projectId, prompt: text, voice: true, task: taskRef, machine: runsOn } });
             // The call carries on in the new chat.
             carryCall(run.chat_id);
             window.location.replace(`#/c/${run.chat_id}`);
@@ -726,8 +765,10 @@ export function NewChatPage({ projectId, taskRef }: { projectId: string; taskRef
             placeholder={project.general ? 'Ask anything' : 'Describe the task'}
             autoFocus
             suggestions={taskRef ? undefined : project.general ? SUGGESTIONS.general : SUGGESTIONS.project}
+            machine={runsOn}
+            onMachine={setPicked}
             onSend={async ({ prompt, images, profile, model, effort }) => {
-              const run = await api<Run>('/runs', { body: { projectId, prompt, images, profile, model, effort, task: taskRef } });
+              const run = await api<Run>('/runs', { body: { projectId, prompt, images, profile, model, effort, task: taskRef, machine: runsOn } });
               // Replace, so Back from the chat returns to the project rather than this empty screen.
               window.location.replace(`#/c/${run.chat_id}`);
             }}

@@ -70,6 +70,7 @@ What's Mac-only: voice set up (`scripts/service.sh voice`, which needs Apple Sil
 
 - **Voice calls:** `scripts/service.sh voice` sets up speech on your Mac with Homebrew and uv: Whisper and Parakeet to hear you, Kokoro to speak, and a call engine for real turn taking. About 5 GB of models; Apple Silicon only. Dictation works without it, using the browser's speech recognition.
 - **Lid closed:** `scripts/service.sh awake on` keeps the Mac awake while it's on the charger, so the app stays reachable with the lid shut (it asks for your password once; `awake off` undoes it). Nothing runs while the Mac sleeps.
+- **Other machines:** an agent can run on another computer, say a laptop, while its chat stays here. See [Other machines](#other-machines).
 - **Protected folders:** a background service can't read Desktop, Documents, Downloads or iCloud Drive and fails quietly there. Keep projects somewhere like `~/code`, or give the `node` binary Full Disk Access in System Settings → Privacy & Security.
 
 ## Updates
@@ -92,6 +93,7 @@ All in `.env`. After a change, run `scripts/service.sh restart`.
 | `DEFAULT_PROFILE` | Permission mode for new projects: `auto`, `full`, `edits`, `ask` or `readonly`. |
 | `MAX_CONCURRENT_RUNS` | How many agents can work at once (default 3). |
 | `MAX_BUDGET_USD` | A cap on one run's estimated spend. |
+| `MACHINES` | Other computers agents can run on, over SSH: `Label=user@host`, comma-separated, e.g. `Laptop=me@100.100.1.2`. See [Other machines](#other-machines). |
 | `AUTO_COMPACT_PERCENT` | Compact a chat after a turn that leaves its context this full (default 50; 0 is off). |
 | `PORT`, `HOST`, `DATA_DIR` | Where it listens (keep `HOST=127.0.0.1`) and where its data lives (`~/.control-centre`). |
 
@@ -118,6 +120,35 @@ With `ANTHROPIC_API_KEY` empty, agents use the Claude Code login on the Mac, and
 To keep two subscriptions apart (say work and personal), sign the Mac in to one and run `claude setup-token` as the other, then put that token in `.env` as `WORK_CLAUDE_CODE_OAUTH_TOKEN` (any name works; it becomes the account's label). Each project's Settings then has an Account picker, its runs count against that account, and the meters show each account's session and weekly use.
 
 Anthropic's [legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance) says Pro and Max usage limits assume ordinary, individual use of Claude Code and the Agent SDK, and that products built on the Agent SDK should use API keys. Read it and decide which fits you.
+
+## Other machines
+
+The chats, their history and the app stay on this computer, but each message can run its agent, and so its commands and builds, on another computer: handy when this one is busy. List them in `.env` as `MACHINES=Laptop=me@100.100.1.2` (a label, then what `ssh` connects to; more after commas) and restart (`MACHINE_NAME=Desktop` names the computer the app runs on; otherwise it's "This computer", which reads oddly from a browser on another one). The composer then has a machine picker beside the model, with a dot for whether each answers (checked every 30 s); one that doesn't can't be picked, and a message sent to it anyway fails at once saying it's offline. A chat stays on the machine it last ran on; picking another while the agent works moves the chat when its turn ends.
+
+Each machine needs:
+
+- SSH from this computer with no password prompt (`ssh -o BatchMode=yes user@host true` must work). With Tailscale SSH (`sudo tailscale up --ssh` on the machine), the tailnet policy's default SSH rule uses `"action": "check"`, which asks for a browser sign-in every so often and stalls runs: change it to `"accept"` under Access controls in the admin console. If the machine's MagicDNS name doesn't resolve from here, use its `100.x` address.
+- Claude Code signed in. It runs `~/control-centre/node_modules/@anthropic-ai/claude-agent-sdk-<os>-<arch>/claude` if there's a checkout of this repo there (the same version as the SDK here when both are up to date), else `~/.local/bin/claude`, else `claude` on its PATH. It uses its own login: tokens and API keys from here are never sent, so a project on another account counts against that machine's login.
+- The project at the same place under its home folder (`~/Projects/app` here is `~/Projects/app` there).
+
+Dictation and calls in a chat that runs on another machine are heard by Whisper on that machine, so its GPU does that work too: run `scripts/service.sh voice` there (or have its `~/.control-centre/whisper.cpp` build and a model in `~/.control-centre/models/whisper`). Without it, they're heard here.
+
+Paths under your home folder are mapped to the machine's home in the agent's folder, arguments and environment. Files attached to a message are copied over first, plots the agent saves come back here after each turn, and a chat that moves takes its Claude Code session file along, so the agent carries on where it left off.
+
+### Keeping machines reachable
+
+A computer that's asleep can't answer: not the one running the app (then the app itself doesn't open), nor a machine a chat runs on. On Linux:
+
+- `sudo loginctl enable-linger $USER` starts the service at boot, not only once you log in at the screen, so the app comes back after a restart or power cut on its own.
+- `sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target` stops it sleeping at all (the screen still turns off; `unmask` undoes it). On a laptop that stays shut, also set `HandleLidSwitchExternalPower=ignore` in a file under `/etc/systemd/logind.conf.d/`.
+
+If you'd rather let it sleep, Wake-on-LAN wakes it with a "magic packet" from another device on the same home network:
+
+- On a wired connection: `sudo nmcli connection modify "Wired connection 1" 802-3-ethernet.wake-on-lan magic`, then `sudo nmcli connection up "Wired connection 1"`. Some laptops also need Wake on LAN (or "Power on by PCI-E") turned on in the BIOS.
+- On Wi-Fi, if `iw phy` lists "wake up on magic packet" under WoWLAN support: `nmcli connection modify <wifi name> 802-11-wireless.wake-on-wlan magic` (applies from the next reconnect; `sudo iw phy0 wowlan enable magic-packet` turns it on now). Whether it works also depends on the router, so test it.
+- To send the packet, a Wake-on-LAN app on your phone (on Android, Wake On Lan by Mike Webb) with the machine's MAC address (`cat /sys/class/net/<interface>/address`) and your network's broadcast address, such as `192.168.1.255`.
+
+The packet only travels within your home network, not over Tailscale, so the phone has to be on your home Wi-Fi to send it. Test it once: put the machine to sleep, send the packet, and see it come back.
 
 ## Access and security
 

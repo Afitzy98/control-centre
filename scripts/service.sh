@@ -18,7 +18,7 @@
 #   scripts/service.sh keepalive on|off
 #                                 WSL only: keep WSL running after its terminal closes, and
 #                                 start it when you log in to Windows (install turns this on)
-#   scripts/service.sh voice      set up voice calls' speech on this Mac: Whisper (whisper.cpp
+#   scripts/service.sh voice      set up voice calls' speech on this Mac (Whisper alone on Linux): Whisper (whisper.cpp
 #                                 and its turbo model) and Parakeet to hear you, Kokoro on the
 #                                 GPU (MLX) to speak (Apple Silicon only)
 #   scripts/service.sh status     is it running, and does it answer
@@ -476,6 +476,10 @@ win_awake() {
 # calls still work, with the phone's speech recognition and Kokoro on the CPU.
 voice_setup() {
   local data model venv
+  if [[ $PLATFORM == linux && -z $WSL ]]; then
+    voice_setup_linux
+    return
+  fi
   if [[ $PLATFORM != mac || "$(uname -m)" != arm64 ]]; then
     echo "Voice set up needs an Apple Silicon Mac (it runs the models on its GPU with MLX)."
     echo "Calls still work here: the phone's speech recognition hears you and Kokoro speaks, on the CPU."
@@ -507,6 +511,43 @@ voice_setup() {
   echo "Downloading Qwen3-TTS, on trial as another voice for calls (about 1.8 GB)…"
   HF_HOME="$data/models/hf" "$venv/bin/python" -I -c 'from huggingface_hub import snapshot_download; snapshot_download("mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-bf16")' >/dev/null
   echo "Voice is set up: calls connect over WebRTC to the call engine, which hears you with Parakeet and speaks with Kokoro on the GPU."
+}
+
+# Linux: Whisper only (dictation and calls hear you with it), built from source with the Vulkan
+# backend so it runs on any GPU with a Vulkan driver (AMD, Intel, NVIDIA), with no root needed.
+# Needs git, a C++ compiler, the Vulkan headers and glslc (vulkan-headers, shaderc on Arch).
+# cmake and SPIRV-Headers are fetched into DATA_DIR if missing. The voice stays Kokoro on the CPU.
+voice_setup_linux() {
+  local data model src deps cmake
+  data="$(data_dir)"
+  model="$data/models/whisper/ggml-large-v3-turbo-q5_0.bin"
+  src="$data/whisper.cpp"
+  deps="$data/build-deps"
+  for tool in git c++ glslc; do
+    command -v $tool >/dev/null || { echo "Needs $tool (on Arch: pacman -S git gcc shaderc vulkan-headers)."; exit 1; }
+  done
+  cmake="$(command -v cmake || true)"
+  if [[ -z $cmake ]]; then
+    [[ -x "$deps/venv/bin/cmake" ]] || { python3 -m venv "$deps/venv" && "$deps/venv/bin/pip" install -q cmake; }
+    cmake="$deps/venv/bin/cmake"
+  fi
+  if [[ ! -f /usr/include/spirv/unified1/spirv.hpp && ! -f "$deps/prefix/include/spirv/unified1/spirv.hpp" ]]; then
+    git clone -q --depth 1 https://github.com/KhronosGroup/SPIRV-Headers "$deps/SPIRV-Headers"
+    "$cmake" -S "$deps/SPIRV-Headers" -B "$deps/spirv-build" -DCMAKE_INSTALL_PREFIX="$deps/prefix" -DSPIRV_HEADERS_ENABLE_TESTS=OFF >/dev/null
+    "$cmake" --install "$deps/spirv-build" >/dev/null
+  fi
+  if [[ -d "$src/.git" ]]; then git -C "$src" pull -q --ff-only; else git clone -q --depth 1 https://github.com/ggml-org/whisper.cpp "$src"; fi
+  echo "Building whisper.cpp with Vulkan (a few minutes)…"
+  "$cmake" -S "$src" -B "$src/build" -DGGML_VULKAN=ON -DGGML_NATIVE=ON -DCMAKE_BUILD_TYPE=Release \
+    -DWHISPER_BUILD_TESTS=OFF -DBUILD_SHARED_LIBS=OFF -DCMAKE_PREFIX_PATH="$deps/prefix" >/dev/null
+  "$cmake" --build "$src/build" -j"$(nproc)" --target whisper-server >/dev/null
+  if [[ ! -f "$model" ]]; then
+    echo "Downloading the Whisper model (about 550 MB)…"
+    mkdir -p "$(dirname "$model")"
+    curl -fL --progress-bar -o "$model.part" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
+    mv "$model.part" "$model"
+  fi
+  echo "Whisper is set up: dictation and calls hear you with it on the GPU. Restart the app to pick it up."
 }
 
 say() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }

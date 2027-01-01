@@ -137,6 +137,8 @@ db.exec(`
 // The agent message a run was started to answer, and the tokens it used (as its cost is kept).
 if (!runColumns.some((c) => c.name === 'agent_message')) db.exec('ALTER TABLE runs ADD COLUMN agent_message TEXT');
 if (!runColumns.some((c) => c.name === 'tokens')) db.exec('ALTER TABLE runs ADD COLUMN tokens INTEGER');
+// The machine a run ran on (machines.ts): NULL for this computer.
+if (!runColumns.some((c) => c.name === 'machine')) db.exec('ALTER TABLE runs ADD COLUMN machine TEXT');
 
 // Runs that were live when the service last stopped can't be picked up again.
 db.prepare(

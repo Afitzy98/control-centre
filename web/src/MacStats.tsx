@@ -5,15 +5,19 @@ import { api } from './api';
 // This Mac at a glance: CPU, GPU, memory and disk as meters, with temperatures, fans, power
 // and the battery underneath. In the sidebar's footer (foldable to one line) and as a card on
 // the phone's overview. One poll, every 5 seconds while anything shows it and the tab is open.
+// It shows the machine the open chat runs on (`showStatsFor`), remembered for the other screens.
 
 interface MacStats {
   at: number;
   /** What to call this computer: Mac, PC or computer. */
   machine?: string;
+  /** Another machine's label (MACHINES), shown instead of "This …". */
+  name?: string;
   cpu: { percent: number; cores: number; load: number[] };
   memory: { used: number; total: number; pressure: 'normal' | 'warning' | 'critical' | null; compressed: number | null; swapUsed: number | null };
   disk: { used: number; total: number; free: number };
   gpu: number | null;
+  gpuInfo?: { temp?: number; power?: number; vramUsed?: number; vramTotal?: number } | null;
   temps: { cpu?: number; cpuAverage?: number; ssd?: number; battery?: number };
   fans: { rpm: number; max: number }[];
   power: number | null;
@@ -23,17 +27,33 @@ interface MacStats {
 
 // --- One shared reading ------------------------------------------------------------
 
+const MACHINE_KEY = 'cc:stats-machine';
+
 let stats: MacStats | null = null;
+let machine = localStorage.getItem(MACHINE_KEY) ?? 'local';
 const listeners = new Set<() => void>();
 let timer: ReturnType<typeof setInterval> | undefined;
 
 async function refresh() {
+  const asked = machine;
   try {
-    stats = await api<MacStats>('/stats');
+    const s = await api<MacStats>(asked === 'local' ? '/stats' : `/stats?machine=${encodeURIComponent(asked)}`);
+    if (asked !== machine) return;
+    stats = s;
     listeners.forEach((l) => l());
   } catch {
     // keep the last reading
   }
+}
+
+/** Shows the stats of the machine a chat runs on, from now until another is picked. */
+export function showStatsFor(id: string) {
+  if (id === machine) return;
+  machine = id;
+  localStorage.setItem(MACHINE_KEY, id);
+  stats = null; // never show one machine's numbers under another's name
+  listeners.forEach((l) => l());
+  if (listeners.size) void refresh();
 }
 
 const onVisible = () => document.visibilityState === 'visible' && void refresh();
@@ -120,9 +140,19 @@ function meters(s: MacStats) {
     },
   ];
   if (s.gpu !== null) {
-    list.splice(1, 0, { key: 'gpu', title: 'GPU', percent: s.gpu, level: s.gpu >= 95 ? 'bad' : 'ok', sub: s.power !== null ? `${Math.round(s.power)} W system` : 'Apple GPU' });
+    list.splice(1, 0, { key: 'gpu', title: 'GPU', percent: s.gpu, level: s.gpu >= 95 ? 'bad' : 'ok', sub: gpuSub(s) });
   }
   return list;
+}
+
+function gpuSub(s: MacStats): string {
+  const g = s.gpuInfo;
+  if (!g) return s.power !== null ? `${Math.round(s.power)} W system` : 'Apple GPU';
+  const parts: string[] = [];
+  if (g.temp !== undefined) parts.push(deg(g.temp));
+  if (g.power !== undefined) parts.push(`${g.power} W`);
+  if (g.vramUsed !== undefined && g.vramTotal) parts.push(`${memGB(g.vramUsed).toFixed(1)}/${Math.round(memGB(g.vramTotal))} GB`);
+  return parts.join(' · ') || 'GPU';
 }
 
 function summary(s: MacStats): string {
@@ -142,7 +172,7 @@ function summary(s: MacStats): string {
 }
 
 function label(s: MacStats): string {
-  return `This ${s.machine ?? 'Mac'}`;
+  return s.name ?? `This ${s.machine ?? 'Mac'}`;
 }
 
 function Bar({ percent }: { percent: number }) {
